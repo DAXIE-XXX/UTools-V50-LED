@@ -161,25 +161,43 @@ window.__MOCK__.ledChannels = {
   'sc27xx:green': { max: 255, brightness: 255, trigger: 'none' },
   'sc27xx:blue': { max: 255, brightness: 0, trigger: 'pattern' }
 };
+window.__MOCK__.awDims = new Array(16).fill(0);
 async function runShellWithRoot(cmd) {
   await new Promise(function (r) { setTimeout(r, 20); });
   var m = window.__MOCK__.ledChannels;
+  var dims = window.__MOCK__.awDims;
   var lines = [];
-  if (String(cmd || '').indexOf('/sys/class/leds/*') !== -1) {
+  var s = String(cmd || '');
+  if (s.indexOf('/sys/class/leds/*') !== -1) {
+    lines.push('AW_CHIPID=0x23', 'AW_MODE0=0x00', 'AW_MODE1=0x00',
+      'AW_DIMS=' + dims.map(function (v) { return '0x' + v.toString(16).padStart(2, '0'); }).join(' '));
     Object.keys(m).forEach(function (n) {
       var c = m[n];
       lines.push(n + '|' + c.max + '|' + c.brightness + '|' + (c.trigger === 'none' ? '[none]' : 'none [' + c.trigger + ']'));
     });
     return { success: true, content: lines.join('\n') };
   }
-  String(cmd || '').split(';').forEach(function (part) {
-    var w = part.trim().match(/^echo\s+(\d+)\s+>\s+\/sys\/class\/leds\/([a-zA-Z0-9:_.-]+)\/(brightness|trigger)$/);
-    if (!w) return;
-    var c = m[w[2]];
-    if (!c) return;
-    if (w[3] === 'brightness') c.brightness = Number(w[1]); else c.trigger = w[1];
+  s.split(';').forEach(function (part) {
+    var t = part.trim();
+    var w = t.match(/^echo\s+(\d+)\s+>\s+\/sys\/class\/leds\/([a-zA-Z0-9:_.-]+)\/(brightness|trigger)$/);
+    if (w) {
+      var c = m[w[2]];
+      if (c) { if (w[3] === 'brightness') c.brightness = Number(w[1]); else c.trigger = w[1]; }
+      return;
+    }
+    var aw = t.match(/^i2cset\s+-fy\s+3\s+0x5b\s+(0x[0-9a-f]+)\s+(0x[0-9a-f]+)\s+b$/i);
+    if (aw) {
+      var reg = parseInt(aw[1], 16);
+      if (reg >= 0x20 && reg < 0x30) dims[reg - 0x20] = parseInt(aw[2], 16);
+      return;
+    }
+    var label = t.match(/echo\s+"AW_(CHIPID|MODE0|MODE1)=\$\(i2cget/);
+    if (label) { lines.push('AW_' + label[1] + '=' + (label[1] === 'CHIPID' ? '0x23' : '0x00')); return; }
+    if (/echo\s+-n\s+"AW_DIMS=/.test(t)) {
+      lines.push('AW_DIMS=' + dims.map(function (v) { return '0x' + v.toString(16).padStart(2, '0'); }).join(' '));
+    }
   });
-  return { success: true, content: '' };
+  return { success: true, content: lines.join('\n') };
 }
 
 /* 刷新 mock 概览卡片 */
@@ -209,7 +227,7 @@ window.addEventListener('unhandledrejection', function (e) {
   box.textContent += '[PROMISE] ' + (e.reason && e.reason.message ? e.reason.message : e.reason) + '\n';
 });
 </script>
-<script src="./V50-LED_v2.0.0.js"></script>
+<script src="./V50-LED_v2.1.0.js"></script>
 <script>
 /* 预览控制：?open=1 打开面板；?tab=content|settings 切页；?hide=1 隐藏灯条 */
 (function () {
