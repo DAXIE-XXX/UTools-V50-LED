@@ -52,7 +52,7 @@
   const EXT_PANEL_ID = 'v50led-ext-panel';
   const PORTAL_ID = 'v50led-portal';
   // 设备端常驻守护脚本（base64）：浏览器关闭后由它继续驱动真机 LED
-  const DAEMON_B64 = 'IyEvc3lzdGVtL2Jpbi9zaApEPS9kYXRhL2xvY2FsL3RtcApMMT0iIjtMMj0iIjtMMz0iIjtMND0iIjtMNT0iIjtMNj0iIjtMNz0iIjtMOD0iIjtMOT0iIjtMMTA9IiI7TDExPSIiO0wxMj0iIjtMMTM9IiI7TDE0PSIiO0wxNT0iIjtMMTY9IiIKcmVzZXRfbGFzdCgpIHsKICBMMT0iIjtMMj0iIjtMMz0iIjtMND0iIjtMNT0iIjtMNj0iIjtMNz0iIjtMOD0iIjtMOT0iIjtMMTA9IiI7TDExPSIiO0wxMj0iIjtMMTM9IiI7TDE0PSIiO0wxNT0iIjtMMTY9IiIKfQp3cml0ZV9mcmFtZSgpIHsKICBpPTEKICBjbWQ9IiIKICB3aGlsZSBbICRpIC1sZSAxNiBdOyBkbwogICAgZXZhbCAibnY9XCR7JGl9IgogICAgZXZhbCAib3Y9XCRMJGkiCiAgICBpZiBbICIkbnYiICE9ICIkb3YiIF07IHRoZW4KICAgICAgcj0kKCgzMiArIGkgLSAxKSkKICAgICAgaHI9JChwcmludGYgJzB4JTAyeCcgJHIpCiAgICAgIGh2PSQocHJpbnRmICcweCUwMngnICRudikKICAgICAgY21kPSIkY21kIC9zeXN0ZW0vYmluL2kyY3NldCAtZnkgMyAweDViICRociAkaHYgYjsiCiAgICAgIGV2YWwgIkwkaT0kbnYiCiAgICBmaQogICAgaT0kKChpKzEpKQogIGRvbmUKICBpZiBbIC1uICIkY21kIiBdOyB0aGVuIHNoIC1jICIkY21kIjsgZmkKICBlY2hvICIkMSAkMiAkMyAkNCAkNSAkNiAkNyAkOCAkOSAkezEwfSAkezExfSAkezEyfSAkezEzfSAkezE0fSAkezE1fSAkezE2fSIgPiAkRC92NTBsZWRfbGFzdC50eHQgMj4vZGV2L251bGwKfQpsYXN0X2ZtPSIiCmlkeD0wCnRpY2s9MApjdXJfdGVtcD0wCndoaWxlIHRydWU7IGRvCiAgaWYgWyAhIC1mICREL3Y1MGxlZF9lbmFibGVkIF07IHRoZW4gc2xlZXAgMC41OyBjb250aW51ZTsgZmkKICBlbj0kKGNhdCAkRC92NTBsZWRfZW5hYmxlZCAyPi9kZXYvbnVsbCkKICBpZiBbICIkZW4iICE9ICIxIiBdOyB0aGVuIHNsZWVwIDAuNTsgY29udGludWU7IGZpCiAgbm93PSQoZGF0ZSArJXMpCiAgaGI9JChjYXQgJEQvdjUwbGVkX2hlYXJ0YmVhdCAyPi9kZXYvbnVsbCkKICBjYXNlICIkaGIiIGluICcnfCpbITAtOV0qKSBoYj0wOzsgZXNhYwogIGlmIFsgJCgobm93IC0gaGIpKSAtbGUgNCBdOyB0aGVuIHNsZWVwIDAuMjsgY29udGludWU7IGZpCiAgZm09JChzdGF0IC1jICVZICREL3Y1MGxlZF9mcmFtZXMuc2ggMj4vZGV2L251bGwpCiAgY2FzZSAiJGZtIiBpbiAnJ3wqWyEwLTldKikgZm09MDs7IGVzYWMKICBpZiBbICIkZm0iICE9ICIkbGFzdF9mbSIgXTsgdGhlbgogICAgLiAkRC92NTBsZWRfZnJhbWVzLnNoIDI+L2Rldi9udWxsCiAgICBsYXN0X2ZtPSIkZm0iCiAgICByZXNldF9sYXN0CiAgICBpZHg9MAogICAgdGljaz0wCiAgICAvc3lzdGVtL2Jpbi9pMmNzZXQgLWZ5IDMgMHg1YiAweDExIDB4MDEgYgogICAgL3N5c3RlbS9iaW4vaTJjc2V0IC1meSAzIDB4NWIgMHgxMiAweDAwIGIKICAgIC9zeXN0ZW0vYmluL2kyY3NldCAtZnkgMyAweDViIDB4MTMgMHgwMCBiCiAgZmkKICBpZiBbICIkTU9ERSIgPSAidGVtcCIgXTsgdGhlbgogICAgdGljaz0kKCh0aWNrICsgMSkpCiAgICBpZiBbICQoKHRpY2sgJSA1KSkgLWVxIDEgXTsgdGhlbgogICAgICBtdD0wCiAgICAgIGZvciB6IGluIC9zeXMvY2xhc3MvdGhlcm1hbC90aGVybWFsX3pvbmUqL3RlbXA7IGRvCiAgICAgICAgdHY9JChjYXQgIiR6IiAyPi9kZXYvbnVsbCkKICAgICAgICBjYXNlICIkdHYiIGluICcnfCpbITAtOS1dKikgY29udGludWU7OyBlc2FjCiAgICAgICAgaWYgWyAiJHR2IiAtZ3QgIiRtdCIgXTsgdGhlbiBtdD0kdHY7IGZpCiAgICAgIGRvbmUKICAgICAgY3VyX3RlbXA9JG10CiAgICBmaQogICAgaWYgWyAiJGN1cl90ZW1wIiAtbGUgJCgoVEVNUF9MT1cgKiAxMDAwKSkgXTsgdGhlbiBmcj0iJExPVyIKICAgIGVsaWYgWyAiJGN1cl90ZW1wIiAtbGUgJCgoVEVNUF9ISUdIICogMTAwMCkpIF07IHRoZW4gZnI9IiRNSUQiCiAgICBlbHNlIGZyPSIkSElHSCI7IGZpCiAgICBpZiBbICIkVEVNUF9CTElOSyIgPSAiMSIgXSAmJiBbICIke1RFTVBfQkxJTktfTVM6LTUwMH0iIC1ndCAwIF07IHRoZW4KICAgICAgaGFsZj0kKChURU1QX0JMSU5LX01TIC8gMTAwKSkKICAgICAgaWYgWyAiJGhhbGYiIC1sdCAxIF07IHRoZW4gaGFsZj0xOyBmaQogICAgICBpZiBbICQoKCh0aWNrIC8gaGFsZikgJSAyKSkgLWVxIDEgXTsgdGhlbiBmcj0iMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCI7IGZpCiAgICBmaQogICAgd3JpdGVfZnJhbWUgJGZyCiAgICBzbGVlcCAwLjEKICBlbGlmIFsgIiRNT0RFIiA9ICJjbG9jayIgXTsgdGhlbgogICAgaWR4PSQoZGF0ZSArJVMpCiAgICBpZHg9JHtpZHgjMH0KICAgIGlmIFsgLXogIiRpZHgiIF07IHRoZW4gaWR4PTA7IGZpCiAgICBldmFsICJmcj1cJEYkaWR4IgogICAgaWYgWyAtbiAiJGZyIiBdOyB0aGVuIHdyaXRlX2ZyYW1lICRmcjsgZmkKICAgIHNsZWVwIDAuMgogIGVsc2UKICAgIGNudD0ke0NPVU5UOi0xfQogICAgaWYgWyAiJGNudCIgLWx0IDEgXTsgdGhlbiBjbnQ9MTsgZmkKICAgIGV2YWwgImZyPVwkRiRpZHgiCiAgICBpZiBbIC1uICIkZnIiIF07IHRoZW4gd3JpdGVfZnJhbWUgJGZyOyBmaQogICAgaWR4PSQoKCAoaWR4ICsgMSkgJSBjbnQgKSkKICAgIHNsZWVwICR7U0xFRVA6LTAuMX0KICBmaQpkb25lCg==';
+  const DAEMON_B64 = 'IyEvc3lzdGVtL2Jpbi9zaApEPS9kYXRhL2xvY2FsL3RtcAplY2hvICQkID4gJEQvdjUwbGVkX2RhZW1vbi5waWQgMj4vZGV2L251bGwKd3JpdGVfZnJhbWUoKSB7CiAgY21kPSIiCiAgaT0xCiAgd2hpbGUgWyAkaSAtbGUgMTYgXTsgZG8KICAgIGV2YWwgIm52PVwkeyRpfSIKICAgIGNtZD0iJGNtZCAkKHByaW50ZiAnMHglMDJ4JyAkbnYpIgogICAgaT0kKChpKzEpKQogIGRvbmUKICAvc3lzdGVtL2Jpbi9pMmNzZXQgLWZ5IDMgMHg1YiAweDIwICRjbWQgaQogIGVjaG8gIiQxICQyICQzICQ0ICQ1ICQ2ICQ3ICQ4ICQ5ICR7MTB9ICR7MTF9ICR7MTJ9ICR7MTN9ICR7MTR9ICR7MTV9ICR7MTZ9IiA+ICREL3Y1MGxlZF9sYXN0LnR4dCAyPi9kZXYvbnVsbAp9Cmxhc3RfZm09IiIKYWN0aXZlPTAKaWR4PTAKdGljaz0wCmN1cl90ZW1wPTAKbmV4dF90cz0wCndoaWxlIHRydWU7IGRvCiAgaWYgWyAhIC1mICREL3Y1MGxlZF9lbmFibGVkIF07IHRoZW4gc2xlZXAgMC4yOyBhY3RpdmU9MDsgY29udGludWU7IGZpCiAgZW49JChjYXQgJEQvdjUwbGVkX2VuYWJsZWQgMj4vZGV2L251bGwpCiAgaWYgWyAiJGVuIiAhPSAiMSIgXTsgdGhlbiBzbGVlcCAwLjI7IGFjdGl2ZT0wOyBjb250aW51ZTsgZmkKICBub3c9JChkYXRlICslcykKICBoYj0kKGNhdCAkRC92NTBsZWRfaGVhcnRiZWF0IDI+L2Rldi9udWxsKQogIGNhc2UgIiRoYiIgaW4gJyd8KlshMC05XSopIGhiPTA7OyBlc2FjCiAgaWYgWyAkKChub3cgLSBoYikpIC1sZSAzIF07IHRoZW4gc2xlZXAgMC4xOyBhY3RpdmU9MDsgY29udGludWU7IGZpCiAgZm09JChzdGF0IC1jICVZICREL3Y1MGxlZF9mcmFtZXMuc2ggMj4vZGV2L251bGwpCiAgY2FzZSAiJGZtIiBpbiAnJ3wqWyEwLTldKikgZm09MDs7IGVzYWMKICBpZiBbICIkYWN0aXZlIiA9ICIwIiBdIHx8IFsgIiRmbSIgIT0gIiRsYXN0X2ZtIiBdOyB0aGVuCiAgICAuICREL3Y1MGxlZF9mcmFtZXMuc2ggMj4vZGV2L251bGwKICAgIGxhc3RfZm09IiRmbSIKICAgIGFjdGl2ZT0xCiAgICBpZHg9MAogICAgdGljaz0wCiAgICBjdXJfdGVtcD0wCiAgICBuZXh0X3RzPTAKICAgIC9zeXN0ZW0vYmluL2kyY3NldCAtZnkgMyAweDViIDB4MTEgMHgwMSBiCiAgICAvc3lzdGVtL2Jpbi9pMmNzZXQgLWZ5IDMgMHg1YiAweDEyIDB4MDAgYgogICAgL3N5c3RlbS9iaW4vaTJjc2V0IC1meSAzIDB4NWIgMHgxMyAweDAwIGIKICBmaQogIGlmIFsgIiRNT0RFIiA9ICJ0ZW1wIiBdOyB0aGVuCiAgICB0aWNrPSQoKHRpY2sgKyAxKSkKICAgIGlmIFsgJCgodGljayAlIDUpKSAtZXEgMSBdOyB0aGVuCiAgICAgIG10PTAKICAgICAgZm9yIHogaW4gL3N5cy9jbGFzcy90aGVybWFsL3RoZXJtYWxfem9uZSovdGVtcDsgZG8KICAgICAgICB0dj0kKGNhdCAiJHoiIDI+L2Rldi9udWxsKQogICAgICAgIGNhc2UgIiR0diIgaW4gJyd8KlshMC05LV0qKSBjb250aW51ZTs7IGVzYWMKICAgICAgICBpZiBbICIkdHYiIC1ndCAiJG10IiBdOyB0aGVuIG10PSR0djsgZmkKICAgICAgZG9uZQogICAgICBjdXJfdGVtcD0kbXQKICAgIGZpCiAgICBpZiBbICIkY3VyX3RlbXAiIC1sZSAkKChURU1QX0xPVyAqIDEwMDApKSBdOyB0aGVuIGZyPSIkTE9XIgogICAgZWxpZiBbICIkY3VyX3RlbXAiIC1sZSAkKChURU1QX0hJR0ggKiAxMDAwKSkgXTsgdGhlbiBmcj0iJE1JRCIKICAgIGVsc2UgZnI9IiRISUdIIjsgZmkKICAgIGlmIFsgIiRURU1QX0JMSU5LIiA9ICIxIiBdICYmIFsgIiR7VEVNUF9CTElOS19NUzotNTAwfSIgLWd0IDAgXTsgdGhlbgogICAgICBoYWxmPSQoKFRFTVBfQkxJTktfTVMgLyAxMDApKQogICAgICBpZiBbICIkaGFsZiIgLWx0IDEgXTsgdGhlbiBoYWxmPTE7IGZpCiAgICAgIGlmIFsgJCgoICh0aWNrIC8gaGFsZikgJSAyICkpIC1lcSAxIF07IHRoZW4gZnI9IjAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAiOyBmaQogICAgZmkKICAgIHdyaXRlX2ZyYW1lICRmcgogICAgc2xlZXAgMC4wOAogIGVsaWYgWyAiJE1PREUiID0gImNsb2NrIiBdOyB0aGVuCiAgICBpZHg9JChkYXRlICslUykKICAgIGlkeD0ke2lkeCMwfQogICAgaWYgWyAteiAiJGlkeCIgXTsgdGhlbiBpZHg9MDsgZmkKICAgIGV2YWwgImZyPVwkRiRpZHgiCiAgICBpZiBbIC1uICIkZnIiIF07IHRoZW4gd3JpdGVfZnJhbWUgJGZyOyBmaQogICAgc2xlZXAgMC4xCiAgZWxzZQogICAgY250PSR7Q09VTlQ6LTF9CiAgICBpZiBbICIkY250IiAtbHQgMSBdOyB0aGVuIGNudD0xOyBmaQogICAgcGVyaW9kPSR7RlJBTUVfTVM6LTEwMH0KICAgIGlmIFsgIiRwZXJpb2QiIC1sdCAyMCBdOyB0aGVuIHBlcmlvZD0yMDsgZmkKICAgIGV2YWwgImZyPVwkRiRpZHgiCiAgICBpZiBbIC1uICIkZnIiIF07IHRoZW4gd3JpdGVfZnJhbWUgJGZyOyBmaQogICAgaWR4PSQoKCAoaWR4ICsgMSkgJSBjbnQgKSkKICAgIHNsZWVwX21zPSQoKHBlcmlvZCAtIDE1KSkKICAgIGlmIFsgIiRzbGVlcF9tcyIgLWx0IDEwIF07IHRoZW4gc2xlZXBfbXM9MTA7IGZpCiAgICBzbGVlcCAiJCgoc2xlZXBfbXMgLyAxMDAwKSkuJChwcmludGYgJyUwM2QnICQoKHNsZWVwX21zICUgMTAwMCkpKSIgCiAgZmkKZG9uZQo=';
   const BEAUTIFIER_TOOLBOX_ID = 'kn-toolbox-buttons';
   const LED_COUNT = 6; // V50 灯珠小板实物为 6 颗 LED
   const DATA_CMDS = 'realtime_rx_thrpt,realtime_tx_thrpt,network_signalbar,rssi,lte_rsrp,Z5g_rsrp,Nr_snr,Lte_snr,network_type,network_provider,ppp_status,cpu_temp,cpu_temp_list';
@@ -1376,17 +1376,21 @@
       }
       .v50led-led-popup.is-light .v50led-lp-close { border-color: rgba(15, 23, 42, 0.14); background: #ffffff; color: #334155; }
       .v50led-lp-wheel { display: block; width: 176px; height: 176px; margin: 0 auto 8px; border-radius: 50%; cursor: crosshair; touch-action: none; }
-      .v50led-lp-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-      .v50led-lp-swatch { width: 22px; height: 22px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.2); flex: 0 0 auto; }
-      .v50led-lp-hex {
-        width: 76px; font-size: 11px; font-family: ui-monospace, Consolas, monospace; color: #a5f3fc;
-        background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255, 255, 255, 0.16);
-        border-radius: 6px; padding: 3px 5px; outline: none; text-transform: uppercase;
+      .v50led-lp-row { display: block; margin-bottom: 6px; }
+      .v50led-lp-rgb { display: flex; gap: 8px; margin-bottom: 6px; }
+      .v50led-lp-rgb-item { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+      .v50led-lp-rgb-input {
+        width: 100%; height: 34px; text-align: center; font-size: 14px; font-weight: 600;
+        border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.18);
+        background: rgba(255, 255, 255, 0.06); color: #e7edf6; outline: none; font-family: inherit;
+        -moz-appearance: textfield; appearance: textfield;
       }
-      .v50led-lp-hex:focus { border-color: #22d3ee; }
-      .v50led-led-popup.is-light .v50led-lp-hex { background: rgba(255, 255, 255, 0.9); border-color: rgba(15, 23, 42, 0.16); color: #0e7490; }
-      .v50led-led-popup.is-light .v50led-lp-hex { color: #0e7490; }
-      .v50led-lp-note { font-size: 10px; color: rgba(226, 234, 246, 0.5); margin-left: auto; white-space: nowrap; }
+      .v50led-lp-rgb-input::-webkit-outer-spin-button, .v50led-lp-rgb-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+      .v50led-lp-rgb-input:focus { border-color: #22d3ee; }
+      .v50led-lp-rgb-item span { font-size: 10px; font-weight: 700; color: var(--v50-muted); letter-spacing: 0.5px; }
+      .v50led-led-popup.is-light .v50led-lp-rgb-input { background: #ffffff; border-color: rgba(15, 23, 42, 0.18); color: #111827; }
+      .v50led-lp-note-row { min-height: 14px; text-align: center; }
+      .v50led-lp-note { font-size: 10px; color: rgba(226, 234, 246, 0.5); white-space: nowrap; }
       .v50led-led-popup.is-light .v50led-lp-note { color: rgba(51, 65, 85, 0.6); }
       .v50led-lp-bright { display: flex; align-items: center; gap: 8px; }
       .v50led-lp-label { font-size: 11px; color: var(--v50-muted); flex: 0 0 auto; }
@@ -2654,9 +2658,12 @@
       '</div>' +
       '<canvas class="v50led-lp-wheel" data-lp-wheel width="352" height="352" aria-label="色盘"></canvas>' +
       '<div class="v50led-lp-row">' +
-        '<span class="v50led-lp-swatch" data-lp-swatch></span>' +
-        '<input type="text" class="v50led-lp-hex" data-lp-hex value="#FFFFFF" maxlength="7" spellcheck="false" title="可输入 #RRGGBB" aria-label="颜色值">' +
-        '<span class="v50led-lp-note" data-lp-note></span>' +
+        '<div class="v50led-lp-rgb">' +
+          '<label class="v50led-lp-rgb-item"><input type="number" class="v50led-lp-rgb-input" data-lp-r min="0" max="255" step="1" value="255" aria-label="R 红色值"><span>R</span></label>' +
+          '<label class="v50led-lp-rgb-item"><input type="number" class="v50led-lp-rgb-input" data-lp-g min="0" max="255" step="1" value="255" aria-label="G 绿色值"><span>G</span></label>' +
+          '<label class="v50led-lp-rgb-item"><input type="number" class="v50led-lp-rgb-input" data-lp-b min="0" max="255" step="1" value="255" aria-label="B 蓝色值"><span>B</span></label>' +
+        '</div>' +
+        '<div class="v50led-lp-note-row"><span class="v50led-lp-note" data-lp-note></span></div>' +
       '</div>' +
       '<div class="v50led-lp-bright">' +
         '<span class="v50led-lp-label">亮度</span>' +
@@ -2688,26 +2695,27 @@
       numEl.value = String(v);
       applyBright(v);
     });
-    const hexEl = el.querySelector('[data-lp-hex]');
-    const normalizeHex = (raw) => {
-      let v = String(raw || '').trim();
-      if (!v) return null;
-      if (v[0] !== '#') v = '#' + v;
-      if (/^#[0-9a-fA-F]{3}$/.test(v)) v = '#' + v[1] + v[1] + v[2] + v[2] + v[3] + v[3];
-      return /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : null;
-    };
-    const applyHex = () => {
+    const rEl = el.querySelector('[data-lp-r]');
+    const gEl = el.querySelector('[data-lp-g]');
+    const bEl = el.querySelector('[data-lp-b]');
+    const rgbInputs = [rEl, gEl, bEl];
+    const applyRgb = () => {
       if (ledPopup.idx < 0) return;
-      const hex = normalizeHex(hexEl.value);
-      if (hex) setLedItem(ledPopup.idx, { color: hex, on: true });
+      if (rEl.value === '' || gEl.value === '' || bEl.value === '') return;
+      const r = clamp(Math.round(Number(rEl.value) || 0), 0, 255);
+      const g = clamp(Math.round(Number(gEl.value) || 0), 0, 255);
+      const b = clamp(Math.round(Number(bEl.value) || 0), 0, 255);
+      setLedItem(ledPopup.idx, { color: rgbHex([r, g, b]), on: true });
     };
-    hexEl.addEventListener('input', () => { if (normalizeHex(hexEl.value)) applyHex(); });
-    hexEl.addEventListener('change', () => {
-      const hex = normalizeHex(hexEl.value);
-      if (hex) { hexEl.value = hex.toUpperCase(); applyHex(); }
-      else { syncLedPopup(); }
+    rgbInputs.forEach((inp) => {
+      inp.addEventListener('input', () => { if (rEl.value !== '' && gEl.value !== '' && bEl.value !== '') applyRgb(); });
+      inp.addEventListener('change', () => {
+        const v = clamp(Math.round(Number(inp.value) || 0), 0, 255);
+        inp.value = String(v);
+        applyRgb();
+      });
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') inp.blur(); });
     });
-    hexEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { hexEl.blur(); } });
 
     const wheel = ledPopup.wheel;
     const pick = (e) => {
@@ -2755,10 +2763,13 @@
     if (brEl && String(brEl.value) !== String(Math.round(item.bright))) brEl.value = Math.round(item.bright);
     const valEl = el.querySelector('[data-lp-val]');
     if (valEl && document.activeElement !== valEl && valEl.value !== String(Math.round(item.bright))) valEl.value = String(Math.round(item.bright));
-    const hexEl = el.querySelector('[data-lp-hex]');
-    if (hexEl && document.activeElement !== hexEl && hexEl.value.toUpperCase() !== item.color.toUpperCase()) hexEl.value = item.color.toUpperCase();
-    const sw = el.querySelector('[data-lp-swatch]');
-    if (sw) sw.style.background = item.color;
+    const rgb = hexToRgb(item.color);
+    const rEl = el.querySelector('[data-lp-r]');
+    const gEl = el.querySelector('[data-lp-g]');
+    const bEl = el.querySelector('[data-lp-b]');
+    if (rEl && document.activeElement !== rEl && rEl.value !== String(rgb[0])) rEl.value = String(rgb[0]);
+    if (gEl && document.activeElement !== gEl && gEl.value !== String(rgb[1])) gEl.value = String(rgb[1]);
+    if (bEl && document.activeElement !== bEl && bEl.value !== String(rgb[2])) bEl.value = String(rgb[2]);
     const note = el.querySelector('[data-lp-note]');
     if (note) note.textContent = ledPopup.idx === 4 ? 'L5 仅白色' : '';
     if (!ledPopup.dragging) {
@@ -3248,16 +3259,19 @@
   // ============================================================
   function installDaemonCommand() {
     return "D=/data/local/tmp; echo '" + DAEMON_B64 + "' | base64 -d > $D/v50led_daemon.sh; chmod 755 $D/v50led_daemon.sh; " +
+      "if [ -f $D/v50led_daemon.pid ]; then kill $(cat $D/v50led_daemon.pid) 2>/dev/null; sleep 0.1; fi; " +
       "grep -q 'v50led_daemon.sh' /sdcard/ufi_tools_boot.sh 2>/dev/null || echo 'sh /data/local/tmp/v50led_daemon.sh >/dev/null 2>&1 &' >> /sdcard/ufi_tools_boot.sh 2>/dev/null; " +
-      "if ! ps -ef | grep '[v]50led_daemon.sh' >/dev/null 2>&1; then nohup sh $D/v50led_daemon.sh >/dev/null 2>&1 & fi; " +
+      "nohup sh $D/v50led_daemon.sh >/dev/null 2>&1 & sleep 0.2; " +
       "echo V50DAEMON_OK";
   }
 
   async function ensureDaemon() {
     if (hw.daemonReady) return true;
     if (!hw.acquired || hw.mode !== 'i2c') return false;
-    const res = await callRootShell(installDaemonCommand(), 12000);
-    if (!res.ok || !/V50DAEMON_OK/.test(res.content || '')) {
+    await callRootShell(installDaemonCommand(), 12000);
+    // 安装命令内含后台启动，部分 root shell 会提前返回空内容；用独立校验命令确认守护已就绪
+    const chk = await callRootShell("D=/data/local/tmp; if [ -x $D/v50led_daemon.sh ] && ps -ef | grep '[v]50led_daemon.sh' >/dev/null 2>&1; then echo V50DAEMON_OK; fi", 5000);
+    if (!chk.ok || !/V50DAEMON_OK/.test(chk.content || '')) {
       hw.daemonReady = false;
       return false;
     }
@@ -3271,11 +3285,27 @@
   async function daemonHeartbeat(force) {
     if (!hw.daemonReady || !hw.acquired || !cfg.hwLed) return;
     const now = Date.now();
-    if (!force && now - hw.lastHeartbeatAt < 1200) return;
+    if (!force && now - hw.lastHeartbeatAt < 900) return;
     hw.lastHeartbeatAt = now;
     try {
       await callRootShell('echo 1 > /data/local/tmp/v50led_enabled; date +%s > /data/local/tmp/v50led_heartbeat', 3000);
     } catch (e) {}
+  }
+
+  function handoffToDaemon() {
+    if (!hw.daemonReady || !hw.acquired || !cfg.hwLed || hw.mode !== 'i2c') return;
+    const cmds = [];
+    try {
+      const script = daemonFramesScript();
+      if (script && script !== hw.daemonFramesSig) {
+        const b64 = btoa(script);
+        cmds.push("echo '" + b64 + "' | base64 -d > /data/local/tmp/v50led_frames.tmp && mv /data/local/tmp/v50led_frames.tmp /data/local/tmp/v50led_frames.sh");
+        hw.daemonFramesSig = script;
+      }
+    } catch (e) {}
+    cmds.push('echo 1 > /data/local/tmp/v50led_enabled');
+    cmds.push('echo 0 > /data/local/tmp/v50led_heartbeat');
+    sendRootShellKeepalive(cmds.join('; '));
   }
 
   function disableDaemon() {
@@ -3318,7 +3348,7 @@
   function daemonFramesScript() {
     const zero = new Array(AW_DIM_COUNT).fill(0);
     const line = (d) => d.map((v) => clamp(Math.round(Number(v) || 0), 0, 255)).join(' ');
-    const single = (dims, sleep) => 'MODE=loop\nCOUNT=1\nSLEEP=' + (sleep || 0.5) + '\nF0="' + line(dims) + '"\n';
+    const single = (dims, sleep) => 'MODE=loop\nCOUNT=1\nFRAME_MS=' + Math.round((sleep || 0.5) * 1000) + '\nF0="' + line(dims) + '"\n';
     if (!cfg.ledOn) return single(zero, 0.5);
     if (cfg.content === 'effect') {
       if (cfg.effect === 'off') return single(zero, 0.5);
@@ -3346,7 +3376,8 @@
       else if (cfg.effect === 'rainbow') { T = 1 / (0.14 * sp); count = 20; }
       else if (cfg.effect === 'police') { T = 2 / (4 * sp); count = 8; }
       else if (cfg.effect === 'meteor') { const tail = Math.max(3, Math.round(n / 2)); T = (n + tail + 8) / (4.6 * sp); count = 24; }
-      let out = 'MODE=loop\nCOUNT=' + count + '\nSLEEP=0.08\n';
+      const frameMs = Math.max(20, Math.round((T / count) * 1000));
+      let out = 'MODE=loop\nCOUNT=' + count + '\nFRAME_MS=' + frameMs + '\n';
       for (let k = 0; k < count; k++) {
         const t = (k * T) / count;
         out += 'F' + k + '="' + line(computeAwDims(computeLeds(t))) + '"\n';
@@ -4116,7 +4147,7 @@
       poll();
     }
   };
-  const onPageHide = () => { persistNow(); };
+  const onPageHide = () => { persistNow(); handoffToDaemon(); };
 
   function start() {
     injectStyle();
