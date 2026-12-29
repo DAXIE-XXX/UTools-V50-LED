@@ -86,6 +86,7 @@
 window.__MOCK__ = {
   t0: Date.now(),
   indicatorOn: true,
+  temp: 46,
   postCount: 0
 };
 
@@ -121,6 +122,8 @@ function mockSnapshot() {
     network_type: '5G',
     network_provider: '中国移动',
     ppp_status: 'ppp_connected',
+    cpu_temp: String(window.__MOCK__.temp * 1000),
+    cpu_temp_list: [{ type: 'cpu', temp: window.__MOCK__.temp * 1000 }],
     indicator_light_switch: window.__MOCK__.indicatorOn ? '1' : '0',
     _mock: true
   };
@@ -168,6 +171,9 @@ async function runShellWithRoot(cmd) {
   var dims = window.__MOCK__.awDims;
   var lines = [];
   var s = String(cmd || '');
+  if (s.indexOf('/sys/class/thermal/thermal_zone') !== -1) {
+    return { success: true, content: 'cpu|' + Math.round(Number(window.__MOCK__.temp) * 1000) };
+  }
   if (s.indexOf('/sys/class/leds/*') !== -1) {
     lines.push('AW_CHIPID=0x23', 'AW_MODE0=0x00', 'AW_MODE1=0x00',
       'AW_DIMS=' + dims.map(function (v) { return '0x' + v.toString(16).padStart(2, '0'); }).join(' '));
@@ -227,7 +233,7 @@ window.addEventListener('unhandledrejection', function (e) {
   box.textContent += '[PROMISE] ' + (e.reason && e.reason.message ? e.reason.message : e.reason) + '\n';
 });
 </script>
-<script src="./V50-LED_v2.1.1.js"></script>
+<script src="./V50-LED_v2.2.0.js"></script>
 <script>
 /* 预览控制：?open=1 打开面板；?tab=content|settings 切页；?hide=1 隐藏灯条 */
 (function () {
