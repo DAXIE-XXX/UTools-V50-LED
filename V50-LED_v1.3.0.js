@@ -1,0 +1,2328 @@
+//<script>
+/**
+ * V50-LED · UFI-TOOLS 虚拟 LED 灯效控制台
+ * ------------------------------------------------------------------
+ * 版本: 1.3.0
+ * 适配: 中兴 V50 + UFI-TOOLS v4.x
+ *
+ * 功能（对应《功能要求.md》）:
+ *   1. 自定义 LED 灯的状态：颜色、亮度、常亮 / 呼吸 / 闪烁 / 跑马灯 / 流水灯 /
+ *      彩虹流光 / 警灯 / 流星（按 V50 硬件灯板固定 6 颗 LED 渲染）
+ *   2. 自定义 LED 展示内容：实时网速、信号质量、时间进度等数据进度条，
+ *      进度渐变色、未填充底色均可自定义
+ *   3. 悬浮灯条（可拖动、记忆位置）+ 控制面板 + 设备物理指示灯开关
+ *   4. LED 总开关：悬浮灯条 / 「扩展」面板 / 控制台三处快捷开关灯带（状态持久化）
+ *
+ * 双模式兼容:
+ *   - 单独安装（仅 UFI-TOOLS）：自动把入口按钮追加到原生「功能列表」，悬浮灯条直接可用
+ *   - 配合 UTools-Beautifier（Web重构）：入口按钮自动归入「扩展工具箱」，并在「扩展」
+ *     分组内新增可收起 / 展开的「V50-LED 灯带」面板（实时预览 + 常用调节），
+ *     不修改 Beautifier 首页；面板与悬浮窗自动跟随日间 / 夜间主题；与插件安装先后顺序无关
+ *   - 本插件始终是独立插件文件，手动粘贴安装即可，不内嵌进 UTools-Beautifier
+ *
+ * 安装: UFI-TOOLS 页面 → 插件功能 → 添加插件（新建空文本插件）→ 粘贴本文件全部内容 → 保存 → 刷新页面
+ */
+(() => {
+  'use strict';
+
+  // ============================================================
+  // 0. 常量 / 防重复挂载
+  // ============================================================
+  const VERSION = '1.3.0';
+  const CONFIG_KEY = 'v50led_config_v1';
+  const STYLE_ID = 'v50led-style';
+  const WIDGET_ID = 'v50led-widget';
+  const MODAL_ID = 'v50led-modal';
+  const MAIN_BTN_ID = 'v50led_main_btn';
+  const EXT_PANEL_ID = 'v50led-ext-panel';
+  const BEAUTIFIER_TOOLBOX_ID = 'kn-toolbox-buttons';
+  const LED_COUNT = 6; // V50 灯珠小板实物为 6 颗 LED
+  const DATA_CMDS = 'realtime_rx_thrpt,realtime_tx_thrpt,network_signalbar,rssi,lte_rsrp,Z5g_rsrp,Nr_snr,Lte_snr,network_type,network_provider,ppp_status';
+  const TAU = Math.PI * 2;
+
+  // 热重载：清理旧实例
+  if (window.V50LED && typeof window.V50LED.destroy === 'function') {
+    try { window.V50LED.destroy(); } catch (e) {}
+  }
+  [WIDGET_ID, MODAL_ID, STYLE_ID, MAIN_BTN_ID, EXT_PANEL_ID].forEach((id) => {
+    const old = document.getElementById(id);
+    if (old) old.remove();
+  });
+
+  // ============================================================
+  // 1. 默认配置 / 选项定义
+  // ============================================================
+  const DEFAULTS = {
+    enabled: true,
+    ledOn: true,
+    effect: 'flow',
+    lastEffect: 'flow',
+    color: '#22d3ee',
+    color2: '#f472b6',
+    brightness: 0.9,
+    speed: 1,
+    ledCount: LED_COUNT,
+    content: 'effect',
+    speedSource: 'rx',
+    speedMax: 100,
+    signalSource: 'auto',
+    progressColor: '#22d3ee',
+    progressColor2: '#6366f1',
+    trackColor: '#1e293b',
+    panelCollapsed: false,
+    widget: { x: null, y: null, size: 'md', showLabel: true, opacity: 1 }
+  };
+
+  const EFFECTS = [
+    { id: 'solid', name: '常亮', desc: '全部灯珠常亮' },
+    { id: 'breath', name: '呼吸', desc: '明暗缓慢起伏' },
+    { id: 'blink', name: '闪烁', desc: '规律明灭闪烁' },
+    { id: 'marquee', name: '跑马灯', desc: '整段灯珠循环追逐' },
+    { id: 'flow', name: '流水灯', desc: '单点流光带拖尾' },
+    { id: 'rainbow', name: '彩虹流光', desc: '七彩渐变流动' },
+    { id: 'police', name: '警灯', desc: '左右双色交替爆闪' },
+    { id: 'meteor', name: '流星', desc: '流星拖尾加星点闪烁' },
+    { id: 'off', name: '关闭', desc: '灯带熄灭' }
+  ];
+
+  const CONTENTS = [
+    { id: 'effect', name: '纯灯效', desc: '按所选灯效模式显示' },
+    { id: 'speed', name: '网速进度条', desc: '实时下行 / 上行速率' },
+    { id: 'signal', name: '信号质量', desc: 'RSRP / SINR / 信号格' },
+    { id: 'clock', name: '时间进度', desc: '一分钟走完一格' }
+  ];
+
+  const COLOR_PRESETS = ['#22d3ee', '#3b82f6', '#8b5cf6', '#ec4899', '#ef4444', '#f97316', '#f59e0b', '#22c55e', '#f8fafc'];
+  const TRACK_PRESETS = ['#1e293b', '#334155', '#475569', '#1e3a5f', '#3b1d3d', '#3f2a12', '#0f2e1e'];
+  const SPEED_PRESETS = [10, 50, 100, 300, 500, 1000];
+  const POWER_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 2.5v8.5"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>';
+
+  // ============================================================
+  // 2. 小工具
+  // ============================================================
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const toNum = (v) => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const deepClone = (obj) => JSON.parse(JSON.stringify(obj));
+  const safeHex = (v, fallback) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v).toLowerCase() : fallback);
+
+  function hexToRgb(hex) {
+    const h = safeHex(hex, '#22d3ee');
+    return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  }
+  function mixRgb(a, b, t) {
+    const k = clamp(t, 0, 1);
+    return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+  }
+  function scaleRgb(c, k) { return [c[0] * k, c[1] * k, c[2] * k]; }
+  function rgba(c, a) { return 'rgba(' + Math.round(c[0]) + ',' + Math.round(c[1]) + ',' + Math.round(c[2]) + ',' + clamp(a, 0, 1).toFixed(3) + ')'; }
+  function hsvToRgb(h, s, v) {
+    const i = Math.floor(h * 6);
+    const f = h * 6 - i;
+    const p = v * (1 - s);
+    const q = v * (1 - f * s);
+    const t = v * (1 - (1 - f) * s);
+    let r, g, b;
+    switch (i % 6) {
+      case 0: r = v; g = t; b = p; break;
+      case 1: r = q; g = v; b = p; break;
+      case 2: r = p; g = v; b = t; break;
+      case 3: r = p; g = q; b = v; break;
+      case 4: r = t; g = p; b = v; break;
+      default: r = v; g = p; b = q; break;
+    }
+    return [r * 255, g * 255, b * 255];
+  }
+  function hash01(x) {
+    const s = Math.sin(x * 127.1 + 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  }
+  function fmtRate(bytesPerSec) {
+    const v = Number(bytesPerSec) || 0;
+    if (v <= 0) return '0 B/s';
+    if (v >= 1048576) return (v / 1048576).toFixed(1) + ' MB/s';
+    if (v >= 1024) return Math.round(v / 1024) + ' KB/s';
+    return Math.round(v) + ' B/s';
+  }
+  function effectName(id) {
+    const hit = EFFECTS.find((e) => e.id === id);
+    return hit ? hit.name : '常亮';
+  }
+  function contentName(id) {
+    const hit = CONTENTS.find((c) => c.id === id);
+    return hit ? hit.name : '纯灯效';
+  }
+  function toast(msg, color) {
+    try {
+      if (typeof createToast === 'function') { createToast(msg, color || 'green'); return; }
+    } catch (e) {}
+    console.log('[V50LED]', msg);
+  }
+
+  // ============================================================
+  // 3. 配置读写
+  // ============================================================
+  function loadConfig() {
+    const base = deepClone(DEFAULTS);
+    try {
+      const saved = JSON.parse(localStorage.getItem(CONFIG_KEY) || 'null');
+      if (saved && typeof saved === 'object') {
+        Object.keys(DEFAULTS).forEach((k) => {
+          if (k === 'widget') return;
+          if (saved[k] !== undefined) base[k] = saved[k];
+        });
+        if (saved.widget && typeof saved.widget === 'object') {
+          Object.keys(DEFAULTS.widget).forEach((k) => {
+            if (saved.widget[k] !== undefined) base.widget[k] = saved.widget[k];
+          });
+        }
+      }
+    } catch (e) {}
+    return base;
+  }
+
+  const cfg = loadConfig();
+  // V50 灯板固定 6 颗 LED：忽略旧配置中的灯珠数量
+  cfg.ledCount = LED_COUNT;
+  // 兼容旧配置：补齐 LED 开关状态 / 最近点亮灯效
+  cfg.ledOn = cfg.ledOn !== false;
+  if (!EFFECTS.some((e) => e.id === cfg.lastEffect && e.id !== 'off')) cfg.lastEffect = 'flow';
+  if (cfg.effect === 'off') cfg.ledOn = false;
+  else if (EFFECTS.some((e) => e.id === cfg.effect)) cfg.lastEffect = cfg.effect;
+  let saveTimer = 0;
+  function saveConfig() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try { localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg)); } catch (e) {}
+    }, 120);
+  }
+  function persistNow() {
+    clearTimeout(saveTimer);
+    try { localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg)); } catch (e) {}
+  }
+
+  // ============================================================
+  // 4. 运行时状态
+  // ============================================================
+  const runtime = {
+    available: false,
+    speedRatio: 0,
+    signalRatio: 0,
+    clockRatio: 0,
+    speedMbps: 0,
+    speedLabel: '',
+    signalLabel: '',
+    clockLabel: '',
+    label: ''
+  };
+  const smooth = { rx: 0, tx: 0, init: false };
+  let rawData = null;
+  let pollBusy = false;
+
+  const indicatorState = { supported: null, on: null, busy: false };
+
+  // DOM 引用
+  let widget = null, widgetCanvas = null, wLabelEl = null, wModeEl = null, liveDot = null, wPowerBtn = null;
+  let modal = null, previewCanvas = null, previewLabelEl = null, previewHintEl = null;
+  let mainBtn = null;
+  // UTools-Beautifier（Web重构）「扩展」分组内面板引用
+  let panelEl = null, extCanvas = null, extStatusEl = null, extWidgetBtn = null, extToggleBtn = null, extPowerBtn = null, extPowerLabel = null;
+
+  let rafId = 0, pollTimer = 0, lastFrame = 0, lastLabelAt = 0;
+  let dragState = null;
+  let modalOpen = false;
+
+  // ============================================================
+  // 5. 设备数据（网速 / 信号）
+  // ============================================================
+  function syncAuth() {
+    try {
+      const token = localStorage.getItem('kano_sms_token');
+      if (!token) return;
+      try { if (typeof KANO_TOKEN !== 'undefined' && !KANO_TOKEN) KANO_TOKEN = token; } catch (e) {}
+      try {
+        if (typeof common_headers !== 'undefined' && common_headers && !common_headers.authorization) {
+          common_headers.authorization = token;
+        }
+      } catch (e) {}
+    } catch (e) {}
+  }
+
+  async function fetchDeviceData() {
+    syncAuth();
+    // 首选页面自带的 getData（自带签名与鉴权头）
+    try {
+      if (typeof getData === 'function') {
+        const params = new URLSearchParams();
+        params.append('multi_data', '1');
+        params.append('cmd', DATA_CMDS);
+        const res = await getData(params);
+        if (res && typeof res === 'object' && !Array.isArray(res)) return res;
+      }
+    } catch (e) {}
+    // 兜底：直接请求（页面已包装 window.fetch 自动加签名）
+    try {
+      const base = (typeof KANO_baseURL !== 'undefined' && KANO_baseURL) ? KANO_baseURL : '/api';
+      const headers = (typeof common_headers !== 'undefined' && common_headers) ? Object.assign({}, common_headers) : {};
+      const url = base + '/goform/goform_get_cmd_process?multi_data=1&isTest=false&cmd=' + DATA_CMDS + '&_=' + Date.now();
+      const res = await fetch(url, { headers });
+      if (!res || !res.ok) return null;
+      const json = await res.json();
+      return (json && typeof json === 'object') ? json : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function poll(force) {
+    if (pollBusy) return;
+    if (!isWidgetVisible() && !modalOpen) return;
+    // LED 总开关关闭时无需拉取设备数据（手动刷新 / 重新点亮时 force 放行）
+    if (!cfg.ledOn && !force) return;
+    pollBusy = true;
+    try {
+      const res = await fetchDeviceData();
+      if (res && typeof res === 'object') {
+        rawData = res;
+        runtime.available = true;
+        const rx = Math.max(0, toNum(res.realtime_rx_thrpt) || 0);
+        const tx = Math.max(0, toNum(res.realtime_tx_thrpt) || 0);
+        if (!smooth.init) { smooth.rx = rx; smooth.tx = tx; smooth.init = true; }
+        else {
+          smooth.rx += (rx - smooth.rx) * 0.45;
+          smooth.tx += (tx - smooth.tx) * 0.45;
+        }
+      } else {
+        runtime.available = false;
+      }
+    } finally {
+      pollBusy = false;
+    }
+  }
+
+  function computeSignal(raw, mode) {
+    if (!raw) return { ratio: 0, label: '信号未知' };
+    const bars = toNum(raw.network_signalbar);
+    const r5 = toNum(raw.Z5g_rsrp);
+    const r4 = toNum(raw.lte_rsrp);
+
+    let rsrp = null, kind = '';
+    if (r5 !== null && r5 < 0) { rsrp = r5; kind = '5G'; }
+    else if (r4 !== null && r4 < 0) { rsrp = r4; kind = '4G'; }
+
+    const useBars = mode === 'bars' || (mode === 'auto' && rsrp === null);
+    if (useBars) {
+      if (bars !== null && bars >= 0) {
+        const score = clamp((bars / 5) * 100, 0, 100);
+        return { ratio: score / 100, label: '信号 ' + Math.round(bars) + '/5 · ' + Math.round(score) + ' 分' };
+      }
+      return { ratio: 0, label: '信号未知' };
+    }
+
+    if (rsrp !== null) {
+      // RSRP: -125dBm → 0 分，-81dBm → 100 分（与 UFI-TOOLS 信号条一致）
+      const rsrpScore = clamp(((rsrp + 125) / 44) * 100, 0, 100);
+      let score = rsrpScore;
+      const sinr = kind === '5G' ? toNum(raw.Nr_snr) : toNum(raw.Lte_snr);
+      if (sinr !== null && sinr > -50 && sinr < 60) {
+        const sinrScore = clamp(((sinr + 10) / 40) * 100, 0, 100);
+        score = rsrpScore * 0.7 + sinrScore * 0.3;
+      }
+      score = Math.round(clamp(score, 0, 100));
+      return { ratio: score / 100, label: kind + ' ' + score + ' 分 · ' + Math.round(rsrp) + ' dBm' };
+    }
+    return { ratio: 0, label: '信号未知' };
+  }
+
+  function computeRuntime() {
+    const now = new Date();
+    runtime.clockRatio = (now.getSeconds() + now.getMilliseconds() / 1000) / 60;
+    runtime.clockLabel = pad2(now.getHours()) + ':' + pad2(now.getMinutes()) + ':' + pad2(now.getSeconds());
+
+    const rx = smooth.rx, tx = smooth.tx;
+    let sel = rx;
+    if (cfg.speedSource === 'tx') sel = tx;
+    else if (cfg.speedSource === 'both') sel = rx + tx;
+    const mbps = (sel * 8) / 1e6;
+    runtime.speedMbps = mbps;
+    runtime.speedRatio = clamp(mbps / Math.max(1, Number(cfg.speedMax) || 100), 0, 1);
+    if (cfg.speedSource === 'both') runtime.speedLabel = '↓' + fmtRate(rx) + '  ↑' + fmtRate(tx);
+    else runtime.speedLabel = (cfg.speedSource === 'tx' ? '↑ ' : '↓ ') + fmtRate(sel);
+
+    const sig = computeSignal(rawData, cfg.signalSource);
+    runtime.signalRatio = sig.ratio;
+    runtime.signalLabel = sig.label;
+
+    if (cfg.content === 'effect') runtime.label = effectName(cfg.effect) + ' · ' + LED_COUNT + ' 灯珠';
+    else if (cfg.content === 'speed') runtime.label = runtime.available ? runtime.speedLabel : '等待设备数据…';
+    else if (cfg.content === 'signal') runtime.label = runtime.available ? runtime.signalLabel : '等待设备数据…';
+    else runtime.label = runtime.clockLabel;
+    if (!cfg.ledOn) runtime.label = 'LED 已关闭';
+    return runtime;
+  }
+
+  const needsData = () => cfg.content !== 'effect';
+  const modeName = () => (cfg.content === 'effect' ? effectName(cfg.effect) : contentName(cfg.content));
+
+  // ============================================================
+  // 6. 灯效计算引擎
+  // ============================================================
+  function computeLeds(t) {
+    const n = LED_COUNT;
+    const out = new Array(n);
+    const c1 = hexToRgb(cfg.color);
+    const c2 = hexToRgb(cfg.color2);
+    const s = clamp(Number(cfg.speed) || 1, 0.05, 6);
+
+    // LED 总开关关闭：全部灯珠熄灭（保留暗色镜片与灯带外壳）
+    if (!cfg.ledOn) {
+      for (let i = 0; i < n; i++) out[i] = { c: c1, a: 0 };
+      return out;
+    }
+
+    // ---------- 纯灯效模式 ----------
+    if (cfg.content === 'effect') {
+      const mode = cfg.effect;
+      if (mode === 'off') {
+        for (let i = 0; i < n; i++) out[i] = { c: c1, a: 0 };
+        return out;
+      }
+      if (mode === 'solid') {
+        for (let i = 0; i < n; i++) out[i] = { c: c1, a: 1 };
+        return out;
+      }
+      if (mode === 'breath') {
+        const k = 0.26 + 0.74 * (0.5 + 0.5 * Math.sin(t * 2.4 * s));
+        for (let i = 0; i < n; i++) out[i] = { c: c1, a: k };
+        return out;
+      }
+      if (mode === 'blink') {
+        const on = ((t * 1.6 * s) % 1) < 0.5;
+        for (let i = 0; i < n; i++) out[i] = { c: c1, a: on ? 1 : 0.02 };
+        return out;
+      }
+      if (mode === 'marquee') {
+        // 跑马灯：一段亮起的灯珠块沿灯带循环移动
+        const block = Math.max(2, Math.round(n / 3));
+        const period = n + block;
+        const shift = Math.floor(t * 7 * s) % period;
+        for (let i = 0; i < n; i++) {
+          const d = (i - shift + period * 2) % period;
+          if (d < block) {
+            const k = block > 1 ? d / (block - 1) : 0;
+            out[i] = { c: mixRgb(c1, c2, k), a: 1 };
+          } else {
+            out[i] = { c: c1, a: 0.05 };
+          }
+        }
+        return out;
+      }
+      if (mode === 'flow') {
+        // 流水灯：单点流光 + 渐隐拖尾
+        const tail = Math.max(3, Math.round(n / 2));
+        const period = n + tail + 2;
+        const head = (t * 6.5 * s) % period;
+        for (let i = 0; i < n; i++) {
+          const d = (head - i + period) % period;
+          if (d < tail) {
+            const k = d / tail;
+            out[i] = { c: mixRgb(c1, c2, k), a: Math.pow(1 - k, 1.3) };
+          } else {
+            out[i] = { c: c1, a: 0.04 };
+          }
+        }
+        return out;
+      }
+      if (mode === 'rainbow') {
+        for (let i = 0; i < n; i++) {
+          const hue = ((i / n) + t * 0.14 * s) % 1;
+          out[i] = { c: hsvToRgb(hue, 0.82, 1), a: 1 };
+        }
+        return out;
+      }
+      if (mode === 'police') {
+        // 警灯：左右两半交替爆闪
+        const phase = Math.floor(t * 4 * s) % 2;
+        const half = Math.ceil(n / 2);
+        for (let i = 0; i < n; i++) {
+          const left = i < half;
+          const active = (left && phase === 0) || (!left && phase === 1);
+          out[i] = { c: left ? c1 : c2, a: active ? 1 : 0.03 };
+        }
+        return out;
+      }
+      if (mode === 'meteor') {
+        // 流星：长拖尾划过 + 随机星点闪烁
+        const tail = Math.max(3, Math.round(n / 2));
+        const period = n + tail + 8;
+        const head = (t * 4.6 * s) % period;
+        const tick = Math.floor(t * 1.6 * s);
+        for (let i = 0; i < n; i++) {
+          const d = (head - i + period) % period;
+          if (d < tail) {
+            const k = d / tail;
+            out[i] = { c: mixRgb(c1, c2, k), a: Math.pow(1 - k, 1.6) };
+          } else {
+            const h = hash01(i * 37.13 + tick * 11.7);
+            out[i] = { c: c2, a: h > 0.86 ? 0.45 : 0.02 };
+          }
+        }
+        return out;
+      }
+    }
+
+    // ---------- 数据进度条模式 ----------
+    let ratio = 0;
+    if (cfg.content === 'speed') ratio = runtime.speedRatio;
+    else if (cfg.content === 'signal') ratio = runtime.signalRatio;
+    else if (cfg.content === 'clock') ratio = runtime.clockRatio;
+    ratio = clamp(ratio || 0, 0, 1);
+
+    const p1 = hexToRgb(cfg.progressColor);
+    const p2 = hexToRgb(cfg.progressColor2);
+    const track = hexToRgb(cfg.trackColor);
+    const fill = ratio * n;
+    const full = Math.floor(fill);
+
+    for (let i = 0; i < n; i++) {
+      const grad = n > 1 ? i / (n - 1) : 0;
+      if (i < full) {
+        out[i] = { c: mixRgb(p1, p2, grad), a: 1 };
+      } else if (i === full && fill - full > 0.06) {
+        // 边界灯珠按比例点亮，让进度条更平滑
+        out[i] = { c: mixRgb(p1, p2, grad), a: fill - full };
+      } else {
+        out[i] = { c: track, a: 0.3 };
+      }
+    }
+    return out;
+  }
+
+  // ============================================================
+  // 7. Canvas 渲染
+  // ============================================================
+  function roundRect(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  function renderStrip(canvas, t) {
+    if (!canvas) return;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (w < 2 || h < 2) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    // 灯带底板
+    roundRect(ctx, 0.5, 0.5, w - 1, h - 1, Math.min(16, h * 0.3));
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, 'rgba(20,28,44,0.94)');
+    bg.addColorStop(1, 'rgba(6,9,16,0.96)');
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+    ctx.stroke();
+
+    // 顶部高光
+    const hl = ctx.createLinearGradient(0, 0, 0, h * 0.5);
+    hl.addColorStop(0, 'rgba(255,255,255,0.06)');
+    hl.addColorStop(1, 'rgba(255,255,255,0)');
+    roundRect(ctx, 1.5, 1.5, w - 3, h * 0.46, Math.min(14, h * 0.26));
+    ctx.fillStyle = hl;
+    ctx.fill();
+
+    const n = LED_COUNT;
+    const padX = Math.max(10, w * 0.036);
+    const innerW = w - padX * 2;
+    const cell = innerW / n;
+    const cy = h / 2;
+    const ledR = Math.min(cell * 0.28, h * 0.23);
+    const bright = clamp(Number(cfg.brightness) || 0.9, 0.05, 1);
+    const leds = computeLeds(t);
+
+    for (let i = 0; i < n; i++) {
+      const cx = padX + cell * (i + 0.5);
+      const led = leds[i] || { c: [120, 120, 120], a: 0 };
+      const a = clamp(led.a * bright, 0, 1);
+
+      // 灯珠槽位
+      ctx.beginPath();
+      ctx.arc(cx, cy, ledR, 0, TAU);
+      ctx.fillStyle = 'rgba(255,255,255,0.045)';
+      ctx.fill();
+
+      if (a > 0.012) {
+        // 外发光
+        const gr = ledR * 3;
+        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, gr);
+        g.addColorStop(0, rgba(led.c, 0.42 * a));
+        g.addColorStop(0.5, rgba(led.c, 0.14 * a));
+        g.addColorStop(1, rgba(led.c, 0));
+        ctx.beginPath();
+        ctx.arc(cx, cy, gr, 0, TAU);
+        ctx.fillStyle = g;
+        ctx.fill();
+
+        // 灯珠本体（中心偏白 + 边缘原色）
+        const cg = ctx.createRadialGradient(cx - ledR * 0.3, cy - ledR * 0.35, ledR * 0.08, cx, cy, ledR);
+        cg.addColorStop(0, rgba(mixRgb(led.c, [255, 255, 255], 0.72 * a), Math.min(1, 0.5 + 0.5 * a)));
+        cg.addColorStop(0.58, rgba(led.c, 0.95));
+        cg.addColorStop(1, rgba(scaleRgb(led.c, 0.72), 0.9));
+        ctx.beginPath();
+        ctx.arc(cx, cy, ledR, 0, TAU);
+        ctx.fillStyle = cg;
+        ctx.fill();
+      } else {
+        // 熄灭的灯珠：暗色镜片
+        ctx.beginPath();
+        ctx.arc(cx, cy, ledR, 0, TAU);
+        ctx.fillStyle = 'rgba(255,255,255,0.055)';
+        ctx.fill();
+      }
+    }
+  }
+
+  // ============================================================
+  // 8. 样式注入
+  // ============================================================
+  function injectStyle() {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = `
+      #v50led-widget, #v50led-modal {
+        --v50-text: #e7edf6;
+        --v50-muted: rgba(226, 234, 246, 0.56);
+        --v50-line: rgba(255, 255, 255, 0.09);
+        --v50-accent: #22d3ee;
+        --v50-accent-2: #6366f1;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+      #v50led-widget *, #v50led-modal *, #v50led-modal *::before, #v50led-modal *::after { box-sizing: border-box; }
+
+      /* ---------------- 悬浮灯条 ---------------- */
+      #v50led-widget {
+        position: fixed;
+        left: 0; top: 0;
+        z-index: 2147482500;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 9px 12px 7px;
+        border-radius: 18px;
+        background: linear-gradient(180deg, rgba(16, 23, 36, 0.88), rgba(8, 12, 20, 0.93));
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        color: var(--v50-text);
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      #v50led-widget.v50led-size-sm { width: 280px; }
+      #v50led-widget.v50led-size-md { width: 360px; }
+      #v50led-widget.v50led-size-lg { width: 460px; }
+      #v50led-widget.v50led-size-sm canvas { height: 44px; }
+      #v50led-widget.v50led-size-md canvas { height: 54px; }
+      #v50led-widget.v50led-size-lg canvas { height: 64px; }
+      .v50led-w-head {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        cursor: grab;
+        touch-action: none;
+        min-height: 22px;
+      }
+      .v50led-w-head:active { cursor: grabbing; }
+      .v50led-w-dot {
+        width: 8px; height: 8px; border-radius: 50%;
+        background: #34d399; box-shadow: 0 0 10px #34d399;
+        flex: 0 0 auto;
+        transition: background 0.3s, box-shadow 0.3s;
+      }
+      .v50led-w-dot.is-wait { background: #f59e0b; box-shadow: 0 0 10px #f59e0b; }
+      .v50led-w-dot.is-off { background: #64748b; box-shadow: none; }
+      .v50led-w-title { font-size: 12px; font-weight: 800; letter-spacing: 0.06em; white-space: nowrap; }
+      .v50led-w-sub {
+        font-size: 11px; color: var(--v50-muted);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+      }
+      .v50led-w-spacer { flex: 1 1 auto; }
+      .v50led-w-btn {
+        width: 22px; height: 22px; border-radius: 8px; border: 0; padding: 0;
+        background: transparent; color: var(--v50-muted); cursor: pointer;
+        font-size: 12px; line-height: 1; flex: 0 0 auto;
+        display: inline-flex; align-items: center; justify-content: center;
+        transition: background 0.15s, color 0.15s;
+      }
+      .v50led-w-btn:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+      .v50led-w-power { color: var(--v50-muted); }
+      .v50led-w-power.is-on { color: #67e8f9; }
+      .v50led-w-power.is-on:hover { background: rgba(34, 211, 238, 0.18); color: #a5f3fc; }
+      .v50led-w-power:not(.is-on) { color: #f87171; }
+      .v50led-w-power:not(.is-on):hover { background: rgba(248, 113, 113, 0.18); color: #fecaca; }
+      #v50led-widget canvas { display: block; width: 100%; border-radius: 12px; }
+      .v50led-w-label {
+        font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+        color: #9fb3c8; text-align: center; min-height: 15px; letter-spacing: 0.02em;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+
+      /* ---------------- 控制面板 ---------------- */
+      #v50led-modal {
+        position: fixed; inset: 0; z-index: 2147483000;
+        display: none; align-items: center; justify-content: center;
+        padding: 16px;
+        background: rgba(3, 6, 12, 0.62);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        color: var(--v50-text);
+      }
+      #v50led-modal.is-open { display: flex; animation: v50ledFade 0.18s ease; }
+      @keyframes v50ledFade { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes v50ledPop { from { opacity: 0; transform: translateY(10px) scale(0.985); } to { opacity: 1; transform: none; } }
+      .v50led-modal {
+        width: min(760px, 96vw);
+        max-height: 90vh;
+        display: flex; flex-direction: column;
+        border-radius: 22px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background:
+          radial-gradient(900px 320px at 8% -12%, rgba(34, 211, 238, 0.16), transparent 60%),
+          radial-gradient(700px 320px at 100% 0%, rgba(99, 102, 241, 0.18), transparent 55%),
+          linear-gradient(180deg, #101724 0%, #0a0f18 100%);
+        box-shadow: 0 40px 100px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        overflow: hidden;
+        animation: v50ledPop 0.2s ease;
+      }
+      .v50led-m-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 14px 22px 10px;
+      }
+      .v50led-m-titlewrap { display: flex; align-items: center; gap: 12px; min-width: 0; }
+      .v50led-m-badge {
+        width: 40px; height: 40px; border-radius: 13px; flex: 0 0 auto;
+        display: flex; align-items: center; justify-content: center;
+        font-size: 11px; font-weight: 900; letter-spacing: 0.04em;
+        color: #06121c;
+        background: linear-gradient(135deg, #67e8f9, #818cf8);
+        box-shadow: 0 8px 24px rgba(34, 211, 238, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+      }
+      .v50led-m-title {
+        font-size: 17px; font-weight: 850; letter-spacing: 0.01em;
+        background: linear-gradient(90deg, #f0fbff, #67e8f9 55%, #a5b4fc);
+        -webkit-background-clip: text; background-clip: text; color: transparent;
+        white-space: nowrap;
+      }
+      .v50led-m-sub { font-size: 11px; color: var(--v50-muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .v50led-icon-btn {
+        width: 32px; height: 32px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(255, 255, 255, 0.04); color: var(--v50-muted); cursor: pointer;
+        font-size: 13px; line-height: 1; flex: 0 0 auto;
+        display: inline-flex; align-items: center; justify-content: center;
+        transition: 0.15s;
+      }
+      .v50led-icon-btn:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+      .v50led-m-tabs {
+        display: flex; gap: 6px; padding: 0 22px 10px;
+      }
+      .v50led-tab-btn {
+        flex: 1; padding: 9px 0; border-radius: 12px; border: 1px solid transparent;
+        background: transparent; color: var(--v50-muted); cursor: pointer;
+        font-size: 13px; font-weight: 650; transition: 0.18s;
+      }
+      .v50led-tab-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.05); }
+      .v50led-tab-btn.is-active {
+        color: #a5f3fc;
+        background: rgba(34, 211, 238, 0.13);
+        border-color: rgba(34, 211, 238, 0.32);
+        box-shadow: 0 6px 18px rgba(34, 211, 238, 0.1);
+      }
+      .v50led-m-body { padding: 0 22px 6px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+      .v50led-m-body::-webkit-scrollbar { width: 8px; }
+      .v50led-m-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 99px; }
+
+      .v50led-preview {
+        position: relative;
+        border-radius: 16px;
+        background: #070b12;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        padding: 8px 8px 6px;
+        margin-bottom: 10px;
+      }
+      .v50led-preview canvas { display: block; width: 100%; height: 80px; border-radius: 12px; }
+      .v50led-preview-meta {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 7px 4px 0;
+        font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color: #9fb3c8;
+      }
+      .v50led-preview-meta #v50led-preview-hint { color: rgba(226, 234, 246, 0.42); flex: 0 0 auto; }
+      .v50led-preview-tools { display: inline-flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+      .v50led-power-ctl {
+        display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+        color: #a5f3fc; font-weight: 700; letter-spacing: 0.02em;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        font-size: 11px;
+      }
+      .v50led-power-ctl.is-off { color: rgba(226, 234, 246, 0.55); }
+      .v50led-switch.v50led-switch-sm { width: 34px; height: 18px; }
+      .v50led-switch.v50led-switch-sm span::after { top: 2px; left: 2px; width: 14px; height: 14px; }
+      .v50led-switch.v50led-switch-sm input:checked + span::after { transform: translateX(16px); }
+
+      .v50led-pane { display: none; padding-bottom: 6px; }
+      .v50led-pane.is-active { display: block; animation: v50ledFade 0.18s ease; }
+      .v50led-sec-title {
+        font-size: 11px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
+        color: rgba(226, 234, 246, 0.46);
+        margin: 10px 0 6px;
+      }
+      .v50led-sec-title:first-child { margin-top: 2px; }
+      .v50led-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .v50led-mode {
+        position: relative;
+        display: flex; flex-direction: column; gap: 3px; align-items: flex-start;
+        padding: 8px 11px; border-radius: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: rgba(255, 255, 255, 0.035);
+        color: var(--v50-text); cursor: pointer; text-align: left;
+        transition: 0.18s; font: inherit;
+      }
+      .v50led-mode:hover { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.16); }
+      .v50led-mode.is-active {
+        border-color: rgba(34, 211, 238, 0.62);
+        background: linear-gradient(180deg, rgba(34, 211, 238, 0.15), rgba(34, 211, 238, 0.05));
+        box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.22), 0 10px 26px rgba(34, 211, 238, 0.12);
+      }
+      .v50led-mode.is-active::after {
+        content: ""; position: absolute; top: 9px; right: 9px;
+        width: 7px; height: 7px; border-radius: 50%;
+        background: #22d3ee; box-shadow: 0 0 10px #22d3ee;
+      }
+      .v50led-mode-name { font-size: 13px; font-weight: 750; }
+      .v50led-mode-desc { font-size: 11px; color: var(--v50-muted); line-height: 1.35; }
+
+      .v50led-row {
+        display: flex; align-items: center; gap: 12px;
+        padding: 5px 0; min-height: 40px;
+      }
+      .v50led-row-label { flex: 0 0 84px; font-size: 13px; color: rgba(231, 237, 246, 0.86); }
+      .v50led-row input[type="range"] {
+        flex: 1 1 auto; min-width: 0; height: 4px; border-radius: 99px;
+        -webkit-appearance: none; appearance: none;
+        background: linear-gradient(90deg, rgba(34, 211, 238, 0.65), rgba(99, 102, 241, 0.65));
+        outline: none; cursor: pointer;
+      }
+      .v50led-row input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none; appearance: none;
+        width: 16px; height: 16px; border-radius: 50%;
+        background: #fff; border: 3px solid #22d3ee;
+        box-shadow: 0 0 12px rgba(34, 211, 238, 0.6); cursor: grab;
+      }
+      .v50led-row input[type="range"]::-moz-range-thumb {
+        width: 12px; height: 12px; border-radius: 50%;
+        background: #fff; border: 3px solid #22d3ee;
+        box-shadow: 0 0 12px rgba(34, 211, 238, 0.6); cursor: grab;
+      }
+      .v50led-val {
+        flex: 0 0 52px; text-align: right;
+        font: 12px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color: #a5f3fc;
+      }
+      .v50led-colorctl { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; flex-wrap: wrap; }
+      .v50led-colorctl input[type="color"] {
+        width: 34px; height: 34px; padding: 2px; border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(255, 255, 255, 0.05); cursor: pointer;
+      }
+      .v50led-hex {
+        font: 11px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color: var(--v50-muted); min-width: 58px;
+      }
+      .v50led-swatches { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .v50led-swatch {
+        width: 20px; height: 20px; border-radius: 50%; border: 0; padding: 0;
+        background: var(--c, #22d3ee); cursor: pointer;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25), 0 2px 6px rgba(0, 0, 0, 0.4);
+        transition: transform 0.12s;
+      }
+      .v50led-swatch:hover { transform: scale(1.15); }
+
+      .v50led-seg {
+        display: inline-flex; padding: 3px; gap: 2px;
+        border-radius: 12px; background: rgba(0, 0, 0, 0.28);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        flex-wrap: wrap;
+      }
+      .v50led-seg button {
+        padding: 6px 12px; border-radius: 9px; border: 0; background: transparent;
+        color: var(--v50-muted); font-size: 12px; cursor: pointer; transition: 0.15s;
+      }
+      .v50led-seg button:hover { color: #fff; }
+      .v50led-seg button.is-active {
+        background: rgba(34, 211, 238, 0.16); color: #a5f3fc;
+        box-shadow: inset 0 0 0 1px rgba(34, 211, 238, 0.35);
+      }
+      .v50led-num {
+        width: 92px; padding: 8px 10px; border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(0, 0, 0, 0.25); color: var(--v50-text);
+        font: 13px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        outline: none;
+      }
+      .v50led-num:focus { border-color: rgba(34, 211, 238, 0.5); }
+      .v50led-unit { font-size: 12px; color: var(--v50-muted); flex: 0 0 auto; }
+      .v50led-chips { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+      .v50led-chips button {
+        padding: 5px 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(255, 255, 255, 0.04); color: var(--v50-muted);
+        font-size: 11px; cursor: pointer; transition: 0.15s;
+      }
+      .v50led-chips button:hover { color: #fff; border-color: rgba(255, 255, 255, 0.2); }
+      .v50led-chips button.is-active {
+        color: #a5f3fc; border-color: rgba(34, 211, 238, 0.45);
+        background: rgba(34, 211, 238, 0.12);
+      }
+
+      .v50led-switch { position: relative; display: inline-flex; width: 44px; height: 24px; cursor: pointer; flex: 0 0 auto; }
+      .v50led-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+      .v50led-switch span { position: absolute; inset: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.14); transition: 0.2s; }
+      .v50led-switch span::after {
+        content: ""; position: absolute; top: 3px; left: 3px;
+        width: 18px; height: 18px; border-radius: 50%; background: #fff;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); transition: 0.2s;
+      }
+      .v50led-switch input:checked + span { background: linear-gradient(90deg, #22d3ee, #6366f1); }
+      .v50led-switch input:checked + span::after { transform: translateX(20px); }
+
+      .v50led-device-card {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 12px 14px; border-radius: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: rgba(255, 255, 255, 0.035);
+      }
+      .v50led-device-name { font-size: 13px; font-weight: 700; }
+      .v50led-device-desc { font-size: 11px; color: var(--v50-muted); margin-top: 4px; line-height: 1.4; }
+      .v50led-tip { font-size: 11px; color: rgba(226, 234, 246, 0.42); line-height: 1.6; margin-top: 6px; }
+      .v50led-inline-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+
+      .v50led-btn {
+        padding: 9px 16px; border-radius: 12px; font-size: 13px; font-weight: 650;
+        cursor: pointer; border: 1px solid transparent; transition: 0.18s; font-family: inherit;
+      }
+      .v50led-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+      .v50led-btn-primary {
+        background: linear-gradient(135deg, #22d3ee, #4f46e5);
+        color: #fff; box-shadow: 0 10px 26px rgba(34, 211, 238, 0.25);
+      }
+      .v50led-btn-primary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+      .v50led-btn-ghost {
+        background: rgba(255, 255, 255, 0.05);
+        border-color: rgba(255, 255, 255, 0.12); color: var(--v50-text);
+      }
+      .v50led-btn-ghost:hover { background: rgba(255, 255, 255, 0.09); }
+
+      .v50led-m-foot {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 10px 22px 14px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+      }
+      .v50led-foot-hint { font-size: 11px; color: rgba(226, 234, 246, 0.42); }
+
+      /* ---------------- 兜底入口（页面结构异常时） ---------------- */
+      #v50led_main_btn.v50led-fab {
+        position: fixed; left: 16px; bottom: 16px; z-index: 2147482400;
+        margin: 0 !important; padding: 8px 14px; border-radius: 999px;
+        border: 1px solid rgba(34, 211, 238, 0.4);
+        background: linear-gradient(135deg, rgba(16, 23, 36, 0.94), rgba(8, 12, 20, 0.96));
+        color: #e7edf6; font-size: 12px; font-weight: 700; cursor: pointer;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      }
+
+      /* ---------------- 浅色主题适配（配合 UTools-Beautifier / Web重构） ---------------- */
+      #v50led-widget.v50led-light {
+        --v50-text: #1e293b;
+        --v50-muted: rgba(51, 65, 85, 0.66);
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(241, 245, 249, 0.97));
+        border-color: rgba(15, 23, 42, 0.1);
+        box-shadow: 0 18px 44px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+      }
+      #v50led-widget.v50led-light .v50led-w-btn:hover { background: rgba(15, 23, 42, 0.08); color: #0f172a; }
+      #v50led-widget.v50led-light .v50led-w-power.is-on { color: #0891b2; }
+      #v50led-widget.v50led-light .v50led-w-power:not(.is-on) { color: #dc2626; }
+      #v50led-widget.v50led-light .v50led-w-label { color: #475569; }
+
+      #v50led-modal.v50led-light {
+        --v50-text: #1e293b;
+        --v50-muted: rgba(51, 65, 85, 0.66);
+        background: rgba(15, 23, 42, 0.36);
+      }
+      #v50led-modal.v50led-light .v50led-modal {
+        border-color: rgba(15, 23, 42, 0.08);
+        background:
+          radial-gradient(900px 320px at 8% -12%, rgba(34, 211, 238, 0.14), transparent 60%),
+          radial-gradient(700px 320px at 100% 0%, rgba(99, 102, 241, 0.12), transparent 55%),
+          linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+        box-shadow: 0 40px 100px rgba(15, 23, 42, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+      }
+      #v50led-modal.v50led-light .v50led-m-title {
+        background: linear-gradient(90deg, #0f172a, #0891b2 55%, #4f46e5);
+        -webkit-background-clip: text; background-clip: text; color: transparent;
+      }
+      #v50led-modal.v50led-light .v50led-icon-btn { border-color: rgba(15, 23, 42, 0.12); background: rgba(15, 23, 42, 0.04); }
+      #v50led-modal.v50led-light .v50led-icon-btn:hover { background: rgba(15, 23, 42, 0.08); color: #0f172a; }
+      #v50led-modal.v50led-light .v50led-tab-btn:hover { color: #0f172a; background: rgba(15, 23, 42, 0.05); }
+      #v50led-modal.v50led-light .v50led-tab-btn.is-active {
+        color: #0e7490; background: rgba(34, 211, 238, 0.14); border-color: rgba(8, 145, 178, 0.34);
+        box-shadow: 0 6px 18px rgba(8, 145, 178, 0.1);
+      }
+      #v50led-modal.v50led-light .v50led-m-body::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.16); }
+      #v50led-modal.v50led-light .v50led-preview { background: #eef2f7; border-color: rgba(15, 23, 42, 0.08); }
+      #v50led-modal.v50led-light .v50led-preview-meta { color: #475569; }
+      #v50led-modal.v50led-light .v50led-preview-meta #v50led-preview-hint { color: rgba(51, 65, 85, 0.55); }
+      #v50led-modal.v50led-light .v50led-power-ctl { color: #0e7490; }
+      #v50led-modal.v50led-light .v50led-power-ctl.is-off { color: rgba(51, 65, 85, 0.6); }
+      #v50led-modal.v50led-light .v50led-sec-title { color: rgba(51, 65, 85, 0.62); }
+      #v50led-modal.v50led-light .v50led-mode { border-color: rgba(15, 23, 42, 0.1); background: rgba(255, 255, 255, 0.72); }
+      #v50led-modal.v50led-light .v50led-mode:hover { background: #ffffff; border-color: rgba(15, 23, 42, 0.2); }
+      #v50led-modal.v50led-light .v50led-mode.is-active {
+        border-color: rgba(8, 145, 178, 0.55);
+        background: linear-gradient(180deg, rgba(34, 211, 238, 0.16), rgba(34, 211, 238, 0.05));
+        box-shadow: 0 0 0 1px rgba(8, 145, 178, 0.18), 0 10px 24px rgba(8, 145, 178, 0.12);
+      }
+      #v50led-modal.v50led-light .v50led-mode.is-active::after { background: #0891b2; box-shadow: 0 0 8px #0891b2; }
+      #v50led-modal.v50led-light .v50led-row-label { color: #334155; }
+      #v50led-modal.v50led-light .v50led-val { color: #0e7490; }
+      #v50led-modal.v50led-light .v50led-hex { color: rgba(51, 65, 85, 0.72); }
+      #v50led-modal.v50led-light .v50led-seg { background: rgba(15, 23, 42, 0.06); border-color: rgba(15, 23, 42, 0.08); }
+      #v50led-modal.v50led-light .v50led-seg button:hover { color: #0f172a; }
+      #v50led-modal.v50led-light .v50led-seg button.is-active {
+        background: rgba(34, 211, 238, 0.18); color: #0e7490;
+        box-shadow: inset 0 0 0 1px rgba(8, 145, 178, 0.35);
+      }
+      #v50led-modal.v50led-light .v50led-num { border-color: rgba(15, 23, 42, 0.14); background: #ffffff; }
+      #v50led-modal.v50led-light .v50led-chips button { border-color: rgba(15, 23, 42, 0.12); background: rgba(255, 255, 255, 0.7); }
+      #v50led-modal.v50led-light .v50led-chips button:hover { color: #0f172a; border-color: rgba(15, 23, 42, 0.24); }
+      #v50led-modal.v50led-light .v50led-chips button.is-active {
+        color: #0e7490; border-color: rgba(8, 145, 178, 0.45); background: rgba(34, 211, 238, 0.14);
+      }
+      #v50led-modal.v50led-light .v50led-switch span { background: rgba(15, 23, 42, 0.18); }
+      #v50led-modal.v50led-light .v50led-device-card { border-color: rgba(15, 23, 42, 0.1); background: rgba(255, 255, 255, 0.7); }
+      #v50led-modal.v50led-light .v50led-tip { color: rgba(51, 65, 85, 0.6); }
+      #v50led-modal.v50led-light .v50led-btn-ghost { background: rgba(15, 23, 42, 0.04); border-color: rgba(15, 23, 42, 0.12); }
+      #v50led-modal.v50led-light .v50led-btn-ghost:hover { background: rgba(15, 23, 42, 0.08); }
+      #v50led-modal.v50led-light .v50led-m-foot { border-top-color: rgba(15, 23, 42, 0.08); }
+      #v50led-modal.v50led-light .v50led-foot-hint { color: rgba(51, 65, 85, 0.6); }
+      #v50led-modal.v50led-light .v50led-colorctl input[type="color"] { border-color: rgba(15, 23, 42, 0.16); background: rgba(255, 255, 255, 0.8); }
+      #v50led-modal.v50led-light .v50led-swatch { box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.18); }
+
+      /* ---------------- UTools-Beautifier「扩展」分组内可折叠面板 ---------------- */
+      #v50led-ext-panel {
+        width: min(1280px, calc(100% - 40px));
+        margin: 0 auto 20px;
+        flex: 0 0 auto;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 16px;
+        background:
+          radial-gradient(700px 220px at 6% -30%, rgba(34, 211, 238, 0.12), transparent 60%),
+          linear-gradient(180deg, rgba(20, 27, 40, 0.9), rgba(10, 14, 22, 0.94));
+        box-shadow: 0 18px 44px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+        color: #e7edf6;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        box-sizing: border-box;
+        overflow: hidden;
+      }
+      #v50led-ext-panel *, #v50led-ext-panel *::before, #v50led-ext-panel *::after { box-sizing: border-box; }
+      .v50led-ext-head {
+        display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+        padding: 11px 16px; cursor: pointer; user-select: none; -webkit-user-select: none;
+        transition: background 0.15s;
+      }
+      .v50led-ext-head:hover { background: rgba(255, 255, 255, 0.03); }
+      .v50led-ext-badge {
+        width: 30px; height: 30px; border-radius: 10px; flex: 0 0 auto;
+        display: inline-flex; align-items: center; justify-content: center;
+        font-size: 9px; font-weight: 900; letter-spacing: 0.04em; color: #06121c;
+        background: linear-gradient(135deg, #67e8f9, #818cf8);
+        box-shadow: 0 6px 18px rgba(34, 211, 238, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+      }
+      .v50led-ext-title { font-size: 13px; font-weight: 800; letter-spacing: 0.02em; white-space: nowrap; }
+      .v50led-ext-status {
+        font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color: #9fb3c8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46vw;
+      }
+      .v50led-ext-spacer { flex: 1 1 auto; }
+      .v50led-ext-btn {
+        display: inline-flex; align-items: center; justify-content: center;
+        min-height: 30px; padding: 0 12px; border-radius: 9px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.05); color: #e7edf6;
+        font-size: 12px; font-weight: 650; cursor: pointer; font-family: inherit;
+        transition: background 0.15s, border-color 0.15s, color 0.15s; white-space: nowrap;
+      }
+      .v50led-ext-btn:hover { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.2); }
+      .v50led-ext-btn.primary {
+        border-color: transparent; color: #fff;
+        background: linear-gradient(135deg, #22d3ee, #4f46e5);
+        box-shadow: 0 8px 20px rgba(34, 211, 238, 0.22);
+      }
+      .v50led-ext-btn.primary:hover { filter: brightness(1.08); }
+      .v50led-ext-toggle {
+        display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+        min-height: 30px; padding: 0 10px; border-radius: 9px;
+        border: 1px solid rgba(34, 211, 238, 0.28);
+        background: rgba(34, 211, 238, 0.1); color: #a5f3fc;
+        font-size: 12px; font-weight: 650; cursor: pointer; font-family: inherit;
+        transition: background 0.15s, border-color 0.15s; white-space: nowrap;
+      }
+      .v50led-ext-toggle:hover { background: rgba(34, 211, 238, 0.18); border-color: rgba(34, 211, 238, 0.45); }
+      .v50led-ext-power {
+        display: inline-flex; align-items: center; gap: 7px;
+        min-height: 30px; padding: 0 11px 0 7px; border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.05); color: #e7edf6;
+        font-size: 12px; font-weight: 650; cursor: pointer; font-family: inherit;
+        transition: background 0.15s, border-color 0.15s, color 0.15s; white-space: nowrap;
+      }
+      .v50led-ext-power:hover { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.2); }
+      .v50led-ext-power-track {
+        position: relative; width: 28px; height: 16px; border-radius: 999px; flex: 0 0 auto;
+        background: rgba(255, 255, 255, 0.18); transition: background 0.18s;
+      }
+      .v50led-ext-power-knob {
+        position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
+        background: #cbd5e1; transition: transform 0.18s, background 0.18s;
+      }
+      .v50led-ext-power.is-on {
+        border-color: rgba(34, 211, 238, 0.4); background: rgba(34, 211, 238, 0.12); color: #a5f3fc;
+      }
+      .v50led-ext-power.is-on:hover { background: rgba(34, 211, 238, 0.18); border-color: rgba(34, 211, 238, 0.5); }
+      .v50led-ext-power.is-on .v50led-ext-power-track { background: linear-gradient(90deg, #22d3ee, #6366f1); }
+      .v50led-ext-power.is-on .v50led-ext-power-knob { transform: translateX(12px); background: #fff; }
+      .v50led-ext-power:not(.is-on) {
+        border-color: rgba(248, 113, 113, 0.32); background: rgba(248, 113, 113, 0.1); color: #fca5a5;
+      }
+      .v50led-ext-power:not(.is-on):hover { background: rgba(248, 113, 113, 0.16); border-color: rgba(248, 113, 113, 0.45); }
+      .v50led-ext-body {
+        display: flex; flex-direction: column; gap: 10px;
+        padding: 12px 16px 14px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+      }
+      #v50led-ext-panel.is-collapsed .v50led-ext-body { display: none; }
+      #v50led-ext-canvas {
+        display: block; width: 100%; height: 74px; border-radius: 12px;
+        cursor: pointer; background: #070b12;
+      }
+      .v50led-ext-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .v50led-ext-label { flex: 0 0 58px; font-size: 11px; color: rgba(226, 234, 246, 0.55); }
+      .v50led-ext-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+      .v50led-ext-chip {
+        padding: 5px 11px; border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(255, 255, 255, 0.04); color: rgba(226, 234, 246, 0.72);
+        font-size: 12px; line-height: 1.25; cursor: pointer; font-family: inherit;
+        transition: background 0.15s, border-color 0.15s, color 0.15s; white-space: nowrap;
+      }
+      .v50led-ext-chip:hover { color: #fff; border-color: rgba(255, 255, 255, 0.22); }
+      .v50led-ext-chip.is-active {
+        color: #a5f3fc; border-color: rgba(34, 211, 238, 0.45); background: rgba(34, 211, 238, 0.14);
+      }
+      .v50led-ext-color {
+        width: 30px; height: 30px; padding: 2px; border-radius: 9px;
+        border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.05);
+        cursor: pointer;
+      }
+      .v50led-ext-slider {
+        display: inline-flex; align-items: center; gap: 6px;
+        font-size: 11px; color: rgba(226, 234, 246, 0.55);
+      }
+      .v50led-ext-slider input[type="range"] {
+        width: 96px; height: 4px; border-radius: 99px; cursor: pointer;
+        -webkit-appearance: none; appearance: none; outline: none;
+        background: linear-gradient(90deg, rgba(34, 211, 238, 0.65), rgba(99, 102, 241, 0.65));
+      }
+      .v50led-ext-slider input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none; appearance: none;
+        width: 14px; height: 14px; border-radius: 50%;
+        background: #fff; border: 3px solid #22d3ee; box-shadow: 0 0 10px rgba(34, 211, 238, 0.55);
+      }
+      .v50led-ext-slider input[type="range"]::-moz-range-thumb {
+        width: 10px; height: 10px; border-radius: 50%;
+        background: #fff; border: 3px solid #22d3ee;
+      }
+      .v50led-ext-val {
+        min-width: 38px; font: 11px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color: #a5f3fc;
+      }
+      .v50led-ext-hint { font-size: 11px; color: rgba(226, 234, 246, 0.42); line-height: 1.5; }
+
+      html.kn-theme-light #v50led-ext-panel {
+        border-color: rgba(15, 23, 42, 0.08);
+        background:
+          radial-gradient(700px 220px at 6% -30%, rgba(34, 211, 238, 0.1), transparent 60%),
+          linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+        box-shadow: 0 18px 44px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+        color: #1e293b;
+      }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-head:hover { background: rgba(15, 23, 42, 0.03); }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-status { color: #475569; }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-btn {
+        border-color: rgba(15, 23, 42, 0.12); background: rgba(15, 23, 42, 0.04); color: #1e293b;
+      }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-btn:hover { background: rgba(15, 23, 42, 0.08); border-color: rgba(15, 23, 42, 0.2); }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-btn.primary { border-color: transparent; color: #fff; background: linear-gradient(135deg, #22d3ee, #4f46e5); }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-toggle {
+        border-color: rgba(8, 145, 178, 0.34); background: rgba(34, 211, 238, 0.14); color: #0e7490;
+      }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-power {
+        border-color: rgba(15, 23, 42, 0.12); background: rgba(15, 23, 42, 0.04); color: #1e293b;
+      }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-power:hover { background: rgba(15, 23, 42, 0.08); border-color: rgba(15, 23, 42, 0.2); }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-power-track { background: rgba(15, 23, 42, 0.2); }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-power.is-on {
+        border-color: rgba(8, 145, 178, 0.4); background: rgba(34, 211, 238, 0.14); color: #0e7490;
+      }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-power:not(.is-on) {
+        border-color: rgba(220, 38, 38, 0.32); background: rgba(220, 38, 38, 0.08); color: #b91c1c;
+      }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-body { border-top-color: rgba(15, 23, 42, 0.08); }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-label { color: rgba(51, 65, 85, 0.62); }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-chip {
+        border-color: rgba(15, 23, 42, 0.12); background: rgba(255, 255, 255, 0.7); color: #334155;
+      }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-chip:hover { color: #0f172a; border-color: rgba(15, 23, 42, 0.24); }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-chip.is-active {
+        color: #0e7490; border-color: rgba(8, 145, 178, 0.45); background: rgba(34, 211, 238, 0.14);
+      }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-color { border-color: rgba(15, 23, 42, 0.16); background: #fff; }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-slider { color: rgba(51, 65, 85, 0.7); }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-val { color: #0e7490; }
+      html.kn-theme-light #v50led-ext-panel .v50led-ext-hint { color: rgba(51, 65, 85, 0.55); }
+
+      @media (max-width: 760px) {
+        #v50led-ext-panel { width: calc(100% - 24px); margin-bottom: 14px; }
+        .v50led-ext-head { padding: 10px 12px; gap: 8px; }
+        .v50led-ext-status { max-width: 100%; flex: 1 1 100%; order: 5; }
+        .v50led-ext-body { padding: 10px 12px 12px; }
+        #v50led-ext-canvas { height: 60px; }
+        .v50led-ext-label { flex-basis: 100%; }
+      }
+
+      @media (max-width: 640px) {
+        .v50led-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .v50led-m-head { padding: 14px 14px 10px; }
+        .v50led-m-tabs { padding: 0 14px 10px; }
+        .v50led-m-body { padding: 0 14px 4px; }
+        .v50led-m-foot { padding: 10px 14px 14px; }
+        .v50led-row { flex-wrap: wrap; }
+        .v50led-row-label { flex-basis: 100%; }
+        .v50led-m-sub { display: none; }
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  // ============================================================
+  // 9. 悬浮灯条
+  // ============================================================
+  function buildWidget() {
+    const el = document.createElement('div');
+    el.id = WIDGET_ID;
+    el.className = 'v50led-widget v50led-size-md';
+    el.innerHTML =
+      '<div class="v50led-w-head" id="v50led-drag">' +
+        '<span class="v50led-w-dot" id="v50led-live-dot"></span>' +
+        '<span class="v50led-w-title">V50-LED</span>' +
+        '<span class="v50led-w-sub" id="v50led-w-mode">流水灯</span>' +
+        '<span class="v50led-w-spacer"></span>' +
+        '<button type="button" class="v50led-w-btn v50led-w-power is-on" data-wact="power" id="v50led-w-power" title="关闭 LED" aria-label="LED 开关" aria-pressed="true">' + POWER_SVG + '</button>' +
+        '<button type="button" class="v50led-w-btn" data-wact="open" title="打开控制面板">⚙</button>' +
+        '<button type="button" class="v50led-w-btn" data-wact="hide" title="隐藏悬浮灯条">✕</button>' +
+      '</div>' +
+      '<canvas id="v50led-w-canvas"></canvas>' +
+      '<div class="v50led-w-label" id="v50led-w-label"></div>';
+    document.body.appendChild(el);
+
+    widget = el;
+    widgetCanvas = el.querySelector('#v50led-w-canvas');
+    wLabelEl = el.querySelector('#v50led-w-label');
+    wModeEl = el.querySelector('#v50led-w-mode');
+    liveDot = el.querySelector('#v50led-live-dot');
+    wPowerBtn = el.querySelector('#v50led-w-power');
+
+    // 拖动
+    const head = el.querySelector('#v50led-drag');
+    head.addEventListener('pointerdown', (e) => {
+      if (e.target && e.target.closest && e.target.closest('button')) return;
+      const rect = el.getBoundingClientRect();
+      dragState = { id: e.pointerId, dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+      try { head.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+    });
+    head.addEventListener('pointermove', (e) => {
+      if (!dragState || e.pointerId !== dragState.id) return;
+      const w = el.offsetWidth, h = el.offsetHeight;
+      const x = clamp(e.clientX - dragState.dx, 6, Math.max(6, window.innerWidth - w - 6));
+      const y = clamp(e.clientY - dragState.dy, 6, Math.max(6, window.innerHeight - h - 6));
+      el.style.left = x + 'px';
+      el.style.top = y + 'px';
+    });
+    const endDrag = () => {
+      if (!dragState) return;
+      dragState = null;
+      const rect = el.getBoundingClientRect();
+      cfg.widget.x = Math.round(rect.left);
+      cfg.widget.y = Math.round(rect.top);
+      saveConfig();
+    };
+    head.addEventListener('pointerup', endDrag);
+    head.addEventListener('pointercancel', endDrag);
+    head.addEventListener('dblclick', (e) => {
+      if (e.target && e.target.closest && e.target.closest('button')) return;
+      openModal();
+    });
+
+    // 头部按钮
+    el.addEventListener('click', (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('[data-wact]') : null;
+      if (!btn) return;
+      const act = btn.getAttribute('data-wact');
+      if (act === 'open') openModal();
+      if (act === 'power') { toggleLedPower(); return; }
+      if (act === 'hide') {
+        cfg.enabled = false;
+        persistNow();
+        applyWidgetStyle();
+        if (modalOpen) syncControls();
+        updateLabels();
+        toast('已隐藏悬浮灯条，可在「V50-LED 灯效」面板或扩展分组中重新开启', 'green');
+      }
+    });
+    syncTheme();
+  }
+
+  function isWidgetVisible() {
+    return !!(widget && cfg.enabled && widget.style.display !== 'none');
+  }
+
+  function placeWidget() {
+    if (!widget) return;
+    const w = widget.offsetWidth || 360;
+    const h = widget.offsetHeight || 110;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let x = cfg.widget.x, y = cfg.widget.y;
+    if (x === null || x === undefined || y === null || y === undefined) {
+      x = vw - w - 18;
+      y = vh - h - 18;
+    }
+    x = clamp(Number(x) || 0, 6, Math.max(6, vw - w - 6));
+    y = clamp(Number(y) || 0, 6, Math.max(6, vh - h - 6));
+    widget.style.left = Math.round(x) + 'px';
+    widget.style.top = Math.round(y) + 'px';
+  }
+
+  function applyWidgetStyle() {
+    if (!widget) return;
+    widget.style.display = cfg.enabled ? 'flex' : 'none';
+    widget.classList.remove('v50led-size-sm', 'v50led-size-md', 'v50led-size-lg');
+    const size = ['sm', 'md', 'lg'].indexOf(cfg.widget.size) !== -1 ? cfg.widget.size : 'md';
+    widget.classList.add('v50led-size-' + size);
+    widget.style.opacity = String(clamp(Number(cfg.widget.opacity) || 1, 0.4, 1));
+    if (cfg.enabled) placeWidget();
+    updateExtPanel();
+  }
+
+  function toggleWidgetVisible() {
+    cfg.enabled = !cfg.enabled;
+    persistNow();
+    applyWidgetStyle();
+    if (modalOpen) syncControls();
+    updateLabels();
+  }
+
+  // LED 总开关：关闭后灯珠全部熄灭（灯条保留），重新点亮时恢复之前的灯效 / 内容
+  function setLedOn(on, opts) {
+    const next = !!on;
+    if (cfg.ledOn === next) return;
+    cfg.ledOn = next;
+    if (next && cfg.effect === 'off') {
+      cfg.effect = (cfg.lastEffect && cfg.lastEffect !== 'off') ? cfg.lastEffect : 'flow';
+    }
+    persistNow();
+    applyWidgetStyle();
+    syncControls();
+    updateLabels();
+    if (next) poll();
+    if (!opts || !opts.silent) toast(next ? 'LED 已开启' : 'LED 已关闭', 'green');
+  }
+
+  function toggleLedPower() {
+    setLedOn(!cfg.ledOn);
+  }
+
+  // ============================================================
+  // 10. 控制面板
+  // ============================================================
+  function swatchHtml(target, presets) {
+    return presets.map((c) =>
+      '<button type="button" class="v50led-swatch" data-swatch-for="' + target + '" data-swatch="' + c + '" style="--c:' + c + '" title="' + c + '"></button>'
+    ).join('');
+  }
+
+  function buildModal() {
+    const el = document.createElement('div');
+    el.id = MODAL_ID;
+    el.innerHTML =
+      '<div class="v50led-modal" role="dialog" aria-modal="true" aria-label="V50-LED 灯效控制台">' +
+        '<div class="v50led-m-head">' +
+          '<div class="v50led-m-titlewrap">' +
+            '<div class="v50led-m-badge">LED</div>' +
+            '<div style="min-width:0">' +
+              '<div class="v50led-m-title">V50-LED 灯效控制台</div>' +
+              '<div class="v50led-m-sub">自定义灯效状态与实时数据进度条 · 更改即时生效并自动保存</div>' +
+            '</div>' +
+          '</div>' +
+          '<button type="button" class="v50led-icon-btn" data-act="close" aria-label="关闭">✕</button>' +
+        '</div>' +
+        '<div class="v50led-m-tabs">' +
+          '<button type="button" class="v50led-tab-btn is-active" data-tab="effect">灯效</button>' +
+          '<button type="button" class="v50led-tab-btn" data-tab="content">显示内容</button>' +
+          '<button type="button" class="v50led-tab-btn" data-tab="settings">悬浮窗与设备</button>' +
+        '</div>' +
+        '<div class="v50led-m-body">' +
+          '<div class="v50led-preview">' +
+            '<canvas id="v50led-preview-canvas"></canvas>' +
+            '<div class="v50led-preview-meta">' +
+              '<span id="v50led-preview-label">流水灯 · 6 灯珠</span>' +
+              '<span class="v50led-preview-tools">' +
+                '<span id="v50led-preview-hint">实时预览</span>' +
+                '<label class="v50led-power-ctl" id="v50led-power-ctl" title="LED 开关：关闭后灯带熄灭（灯条保留，可随时重新点亮）">' +
+                  '<span id="v50led-power-text">LED 开</span>' +
+                  '<span class="v50led-switch v50led-switch-sm"><input type="checkbox" data-bind="ledOn" aria-label="LED 开关"><span></span></span>' +
+                '</label>' +
+              '</span>' +
+            '</div>' +
+          '</div>' +
+
+          // ---------------- 灯效 ----------------
+          '<section class="v50led-pane is-active" data-pane="effect">' +
+            '<div class="v50led-sec-title">灯效模式</div>' +
+            '<div class="v50led-grid" id="v50led-effect-grid">' +
+              EFFECTS.map((e) =>
+                '<button type="button" class="v50led-mode" data-effect="' + e.id + '">' +
+                  '<span class="v50led-mode-name">' + e.name + '</span>' +
+                  '<span class="v50led-mode-desc">' + e.desc + '</span>' +
+                '</button>'
+              ).join('') +
+            '</div>' +
+            '<div class="v50led-sec-title">颜色</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">主色</div>' +
+              '<div class="v50led-colorctl">' +
+                '<input type="color" data-bind="color" aria-label="主色">' +
+                '<span class="v50led-hex" id="v50led-color-hex">#22d3ee</span>' +
+                '<div class="v50led-swatches">' + swatchHtml('color', COLOR_PRESETS) + '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">副色</div>' +
+              '<div class="v50led-colorctl">' +
+                '<input type="color" data-bind="color2" aria-label="副色">' +
+                '<span class="v50led-hex" id="v50led-color2-hex">#f472b6</span>' +
+                '<div class="v50led-swatches">' + swatchHtml('color2', COLOR_PRESETS) + '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="v50led-sec-title">亮度与速度</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">亮度</div>' +
+              '<input type="range" min="15" max="100" step="1" data-bind="brightnessPct" aria-label="亮度">' +
+              '<span class="v50led-val" data-val="brightnessPct">90%</span>' +
+            '</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">速度</div>' +
+              '<input type="range" min="25" max="300" step="5" data-bind="speedPct" aria-label="速度">' +
+              '<span class="v50led-val" data-val="speedPct">1.00×</span>' +
+            '</div>' +
+            '<div class="v50led-tip">V50 硬件灯板固定 6 颗 LED 灯珠</div>' +
+          '</section>' +
+
+          // ---------------- 显示内容 ----------------
+          '<section class="v50led-pane" data-pane="content">' +
+            '<div class="v50led-sec-title">显示内容</div>' +
+            '<div class="v50led-grid" id="v50led-content-grid">' +
+              CONTENTS.map((c) =>
+                '<button type="button" class="v50led-mode" data-content="' + c.id + '">' +
+                  '<span class="v50led-mode-name">' + c.name + '</span>' +
+                  '<span class="v50led-mode-desc">' + c.desc + '</span>' +
+                '</button>'
+              ).join('') +
+            '</div>' +
+
+            '<div data-show="speed">' +
+              '<div class="v50led-sec-title">网速设置</div>' +
+              '<div class="v50led-row">' +
+                '<div class="v50led-row-label">数据源</div>' +
+                '<div class="v50led-seg">' +
+                  '<button type="button" data-speed-source="rx">下行</button>' +
+                  '<button type="button" data-speed-source="tx">上行</button>' +
+                  '<button type="button" data-speed-source="both">双向</button>' +
+                '</div>' +
+              '</div>' +
+              '<div class="v50led-row">' +
+                '<div class="v50led-row-label">满格速度</div>' +
+                '<input type="number" min="1" max="5000" step="1" class="v50led-num" data-bind="speedMax" aria-label="满格速度">' +
+                '<span class="v50led-unit">Mbps</span>' +
+                '<div class="v50led-chips">' +
+                  SPEED_PRESETS.map((v) => '<button type="button" data-speedmax="' + v + '">' + v + '</button>').join('') +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+
+            '<div data-show="signal">' +
+              '<div class="v50led-sec-title">信号设置</div>' +
+              '<div class="v50led-row">' +
+                '<div class="v50led-row-label">数据来源</div>' +
+                '<div class="v50led-seg">' +
+                  '<button type="button" data-signal-source="auto">自动</button>' +
+                  '<button type="button" data-signal-source="rsrp">RSRP</button>' +
+                  '<button type="button" data-signal-source="bars">信号格</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+
+            '<div data-show="speed signal clock">' +
+              '<div class="v50led-sec-title">进度条颜色</div>' +
+              '<div class="v50led-row">' +
+                '<div class="v50led-row-label">进度渐变</div>' +
+                '<div class="v50led-colorctl">' +
+                  '<input type="color" data-bind="progressColor" aria-label="进度起始色">' +
+                  '<span class="v50led-hex" id="v50led-progress-hex">#22d3ee</span>' +
+                  '<span style="color:rgba(226,234,246,.3)">→</span>' +
+                  '<input type="color" data-bind="progressColor2" aria-label="进度结束色">' +
+                  '<span class="v50led-hex" id="v50led-progress2-hex">#6366f1</span>' +
+                  '<div class="v50led-swatches">' + swatchHtml('progressColor', COLOR_PRESETS) + '</div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="v50led-row">' +
+                '<div class="v50led-row-label">未填充底色</div>' +
+                '<div class="v50led-colorctl">' +
+                  '<input type="color" data-bind="trackColor" aria-label="未填充底色">' +
+                  '<span class="v50led-hex" id="v50led-track-hex">#1e293b</span>' +
+                  '<div class="v50led-swatches">' + swatchHtml('trackColor', TRACK_PRESETS) + '</div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="v50led-row">' +
+                '<div class="v50led-row-label">数值标签</div>' +
+                '<label class="v50led-switch"><input type="checkbox" data-bind="showLabel"><span></span></label>' +
+                '<span class="v50led-tip" style="margin-top:0">在灯条下方显示实时数值</span>' +
+              '</div>' +
+            '</div>' +
+          '</section>' +
+
+          // ---------------- 悬浮窗与设备 ----------------
+          '<section class="v50led-pane" data-pane="settings">' +
+            '<div class="v50led-sec-title">悬浮灯条</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">显示灯条</div>' +
+              '<label class="v50led-switch"><input type="checkbox" data-bind="enabled"><span></span></label>' +
+              '<span class="v50led-tip" style="margin-top:0">关闭后隐藏整个悬浮灯条（LED 开关只熄灭灯珠，不隐藏灯条）</span>' +
+            '</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">尺寸</div>' +
+              '<div class="v50led-seg">' +
+                '<button type="button" data-size="sm">小</button>' +
+                '<button type="button" data-size="md">中</button>' +
+                '<button type="button" data-size="lg">大</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">透明度</div>' +
+              '<input type="range" min="40" max="100" step="5" data-bind="opacityPct" aria-label="透明度">' +
+              '<span class="v50led-val" data-val="opacityPct">100%</span>' +
+            '</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">快速定位</div>' +
+              '<div class="v50led-seg">' +
+                '<button type="button" data-pos="tl">左上</button>' +
+                '<button type="button" data-pos="tr">右上</button>' +
+                '<button type="button" data-pos="bl">左下</button>' +
+                '<button type="button" data-pos="br">右下</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="v50led-tip">按住灯条标题栏可拖动到任意位置，位置会自动记忆；双击标题栏也可打开本面板。</div>' +
+
+            '<div class="v50led-sec-title">设备物理指示灯</div>' +
+            '<div class="v50led-device-card">' +
+              '<div style="min-width:0">' +
+                '<div class="v50led-device-name">V50 状态指示灯（NET1 / NET2 / WIFI）</div>' +
+                '<div class="v50led-device-desc" id="v50led-indicator-desc">正在读取设备状态…</div>' +
+              '</div>' +
+              '<button type="button" class="v50led-btn v50led-btn-ghost" data-act="toggle-indicator" id="v50led-indicator-btn">切换</button>' +
+            '</div>' +
+            '<div class="v50led-tip">该开关直接控制设备硬件指示灯（INDICATOR_LIGHT_SETTING），与虚拟灯带相互独立。</div>' +
+
+            '<div class="v50led-sec-title">数据</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">操作</div>' +
+              '<div class="v50led-inline-btns">' +
+                '<button type="button" class="v50led-btn v50led-btn-ghost" data-act="refresh-data">立即刷新数据</button>' +
+                '<button type="button" class="v50led-btn v50led-btn-ghost" data-act="reset">恢复默认配置</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="v50led-tip">插件版本 v' + VERSION + ' · 配置保存在浏览器 localStorage（' + CONFIG_KEY + '）</div>' +
+          '</section>' +
+        '</div>' +
+        '<div class="v50led-m-foot">' +
+          '<span class="v50led-foot-hint">配置自动保存在浏览器本地，刷新页面后仍然生效</span>' +
+          '<button type="button" class="v50led-btn v50led-btn-primary" data-act="close">完成</button>' +
+        '</div>' +
+      '</div>';
+
+    document.body.appendChild(el);
+    modal = el;
+    previewCanvas = el.querySelector('#v50led-preview-canvas');
+    previewLabelEl = el.querySelector('#v50led-preview-label');
+    previewHintEl = el.querySelector('#v50led-preview-hint');
+
+    // 点击遮罩关闭
+    el.addEventListener('mousedown', (e) => {
+      if (e.target === el) closeModal();
+    });
+
+    // 点击事件委托
+    el.addEventListener('click', (e) => {
+      const t = e.target;
+      if (!(t instanceof Element)) return;
+      const hit = (sel) => t.closest(sel);
+
+      const tabBtn = hit('[data-tab]');
+      if (tabBtn) { switchTab(tabBtn.getAttribute('data-tab')); return; }
+
+      const actBtn = hit('[data-act]');
+      if (actBtn) { handleAction(actBtn.getAttribute('data-act')); return; }
+
+      const effBtn = hit('[data-effect]');
+      if (effBtn) {
+        const eff = effBtn.getAttribute('data-effect');
+        cfg.effect = eff;
+        if (eff === 'off') {
+          cfg.ledOn = false;
+        } else {
+          cfg.ledOn = true;
+          cfg.lastEffect = eff;
+        }
+        if (cfg.content !== 'effect') cfg.content = 'effect';
+        afterChange();
+        return;
+      }
+
+      const conBtn = hit('[data-content]');
+      if (conBtn) { cfg.content = conBtn.getAttribute('data-content'); cfg.ledOn = true; afterChange(); return; }
+
+      const sizeBtn = hit('[data-size]');
+      if (sizeBtn) { cfg.widget.size = sizeBtn.getAttribute('data-size'); afterChange(); return; }
+
+      const ssBtn = hit('[data-speed-source]');
+      if (ssBtn) { cfg.speedSource = ssBtn.getAttribute('data-speed-source'); afterChange(); return; }
+
+      const sgBtn = hit('[data-signal-source]');
+      if (sgBtn) { cfg.signalSource = sgBtn.getAttribute('data-signal-source'); afterChange(); return; }
+
+      const smBtn = hit('[data-speedmax]');
+      if (smBtn) { cfg.speedMax = Number(smBtn.getAttribute('data-speedmax')) || 100; syncControls(); afterChange(); return; }
+
+      const swBtn = hit('[data-swatch-for]');
+      if (swBtn) {
+        const key = swBtn.getAttribute('data-swatch-for');
+        cfg[key] = swBtn.getAttribute('data-swatch');
+        syncControls();
+        afterChange();
+        return;
+      }
+
+      const posBtn = hit('[data-pos]');
+      if (posBtn) { placePreset(posBtn.getAttribute('data-pos')); return; }
+    });
+
+    // 输入事件委托
+    el.addEventListener('input', (e) => {
+      const t = e.target;
+      if (!(t instanceof Element)) return;
+      const bind = t.getAttribute && t.getAttribute('data-bind');
+      if (bind) applyBind(bind, t);
+    });
+    syncTheme();
+  }
+
+  function switchTab(name) {
+    if (!modal) return;
+    Array.prototype.slice.call(modal.querySelectorAll('[data-tab]')).forEach((b) => {
+      b.classList.toggle('is-active', b.getAttribute('data-tab') === name);
+    });
+    Array.prototype.slice.call(modal.querySelectorAll('[data-pane]')).forEach((p) => {
+      p.classList.toggle('is-active', p.getAttribute('data-pane') === name);
+    });
+  }
+
+  function afterChange() {
+    saveConfig();
+    applyWidgetStyle();
+    syncControls();
+    updateLabels();
+    if (modalOpen) poll();
+  }
+
+  function handleAction(act) {
+    if (act === 'close') { closeModal(); return; }
+    if (act === 'reset') {
+      resetConfig();
+      return;
+    }
+    if (act === 'refresh-data') {
+      poll(true).then(() => {
+        toast(runtime.available ? '数据已刷新' : '未获取到设备数据，请确认已登录 UFI-TOOLS', runtime.available ? 'green' : 'red');
+      });
+      return;
+    }
+    if (act === 'toggle-indicator') { toggleIndicator(); return; }
+  }
+
+  function resetConfig() {
+    const fresh = deepClone(DEFAULTS);
+    Object.keys(DEFAULTS).forEach((k) => {
+      if (k === 'widget') return;
+      cfg[k] = fresh[k];
+    });
+    cfg.widget = fresh.widget;
+    persistNow();
+    applyWidgetStyle();
+    syncControls();
+    refreshBadges();
+    toast('已恢复默认配置', 'green');
+  }
+
+  function applyBind(bind, el) {
+    if (bind === 'ledOn') { setLedOn(!!el.checked); return; }
+    switch (bind) {
+      case 'color': cfg.color = safeHex(el.value, cfg.color); break;
+      case 'color2': cfg.color2 = safeHex(el.value, cfg.color2); break;
+      case 'progressColor': cfg.progressColor = safeHex(el.value, cfg.progressColor); break;
+      case 'progressColor2': cfg.progressColor2 = safeHex(el.value, cfg.progressColor2); break;
+      case 'trackColor': cfg.trackColor = safeHex(el.value, cfg.trackColor); break;
+      case 'brightnessPct': cfg.brightness = clamp(Number(el.value) / 100, 0.15, 1); break;
+      case 'speedPct': cfg.speed = clamp(Number(el.value) / 100, 0.25, 3); break;
+      case 'opacityPct': cfg.widget.opacity = clamp(Number(el.value) / 100, 0.4, 1); break;
+      case 'speedMax': cfg.speedMax = clamp(Number(el.value) || 100, 1, 5000); break;
+      case 'showLabel': cfg.widget.showLabel = !!el.checked; break;
+      case 'enabled': cfg.enabled = !!el.checked; break;
+      default: return;
+    }
+    saveConfig();
+    refreshBadges();
+    applyWidgetStyle();
+    syncExtControls();
+    updateExtPanel();
+  }
+
+  function setText(sel, text) {
+    if (!modal) return;
+    const el = modal.querySelector(sel);
+    if (el) el.textContent = text;
+  }
+
+  function refreshBadges() {
+    if (!modal) return;
+    const qa = (sel) => Array.prototype.slice.call(modal.querySelectorAll(sel));
+
+    setText('#v50led-color-hex', cfg.color);
+    setText('#v50led-color2-hex', cfg.color2);
+    setText('#v50led-progress-hex', cfg.progressColor);
+    setText('#v50led-progress2-hex', cfg.progressColor2);
+    setText('#v50led-track-hex', cfg.trackColor);
+    setText('#v50led-power-text', cfg.ledOn ? 'LED 开' : 'LED 关');
+    const powerCtl = modal.querySelector('#v50led-power-ctl');
+    if (powerCtl) powerCtl.classList.toggle('is-off', !cfg.ledOn);
+
+    qa('[data-effect]').forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-effect') === cfg.effect));
+    qa('[data-content]').forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-content') === cfg.content));
+    qa('[data-size]').forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-size') === cfg.widget.size));
+    qa('[data-speed-source]').forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-speed-source') === cfg.speedSource));
+    qa('[data-signal-source]').forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-signal-source') === cfg.signalSource));
+    qa('[data-speedmax]').forEach((b) => b.classList.toggle('is-active', Number(b.getAttribute('data-speedmax')) === Number(cfg.speedMax)));
+
+    qa('[data-show]').forEach((el) => {
+      const list = String(el.getAttribute('data-show') || '').split(/\s+/);
+      el.style.display = list.indexOf(cfg.content) !== -1 ? '' : 'none';
+    });
+
+    const valMap = {
+      brightnessPct: Math.round(cfg.brightness * 100) + '%',
+      speedPct: Number(cfg.speed).toFixed(2) + '×',
+      opacityPct: Math.round(cfg.widget.opacity * 100) + '%'
+    };
+    qa('[data-val]').forEach((el) => {
+      const k = el.getAttribute('data-val');
+      if (valMap[k] !== undefined) el.textContent = valMap[k];
+    });
+  }
+
+  function syncControls() {
+    if (!modal) return;
+    const getters = {
+      color: () => cfg.color,
+      color2: () => cfg.color2,
+      progressColor: () => cfg.progressColor,
+      progressColor2: () => cfg.progressColor2,
+      trackColor: () => cfg.trackColor,
+      brightnessPct: () => Math.round(cfg.brightness * 100),
+      speedPct: () => Math.round(cfg.speed * 100),
+      opacityPct: () => Math.round(cfg.widget.opacity * 100),
+      speedMax: () => cfg.speedMax,
+      showLabel: () => !!cfg.widget.showLabel,
+      enabled: () => !!cfg.enabled,
+      ledOn: () => !!cfg.ledOn
+    };
+    Array.prototype.slice.call(modal.querySelectorAll('[data-bind]')).forEach((el) => {
+      const k = el.getAttribute('data-bind');
+      const g = getters[k];
+      if (!g) return;
+      const v = g();
+      if (el.type === 'checkbox') el.checked = !!v;
+      else el.value = v;
+    });
+    refreshBadges();
+    syncExtControls();
+    updateExtPanel();
+  }
+
+  function placePreset(pos) {
+    if (!widget) return;
+    const w = widget.offsetWidth || 360, h = widget.offsetHeight || 110;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const m = 18;
+    const x = pos === 'tl' || pos === 'bl' ? m : vw - w - m;
+    const y = pos === 'tl' || pos === 'tr' ? m : vh - h - m;
+    cfg.widget.x = Math.round(x);
+    cfg.widget.y = Math.round(y);
+    persistNow();
+    applyWidgetStyle();
+    toast('灯条位置已更新', 'green');
+  }
+
+  function openModal() {
+    if (!modal) buildModal();
+    modalOpen = true;
+    modal.classList.add('is-open');
+    syncTheme();
+    switchTab(modal.querySelector('.v50led-tab-btn.is-active') ? modal.querySelector('.v50led-tab-btn.is-active').getAttribute('data-tab') : 'effect');
+    syncControls();
+    refreshIndicator();
+    poll();
+  }
+
+  function closeModal() {
+    if (!modal) return;
+    modalOpen = false;
+    modal.classList.remove('is-open');
+    persistNow();
+  }
+
+  // ============================================================
+  // 11. 设备物理指示灯
+  // ============================================================
+  async function refreshIndicator() {
+    const desc = document.getElementById('v50led-indicator-desc');
+    const btn = document.getElementById('v50led-indicator-btn');
+    if (!desc || !btn) return;
+
+    if (typeof getData !== 'function') {
+      indicatorState.supported = false;
+      desc.textContent = '当前页面环境不支持读取设备指示灯状态';
+      btn.disabled = true;
+      return;
+    }
+    try {
+      const res = await getData(new URLSearchParams({ cmd: 'indicator_light_switch' }));
+      if (res && res.indicator_light_switch !== undefined && res.indicator_light_switch !== null && res.indicator_light_switch !== '') {
+        indicatorState.supported = true;
+        indicatorState.on = String(res.indicator_light_switch) === '1';
+        desc.textContent = indicatorState.on ? '当前状态：开启（硬件指示灯亮起）' : '当前状态：关闭（硬件指示灯熄灭）';
+        btn.disabled = false;
+        btn.textContent = indicatorState.on ? '关闭指示灯' : '开启指示灯';
+      } else {
+        indicatorState.supported = false;
+        desc.textContent = '设备未返回指示灯状态（可能需要登录 UFI-TOOLS）';
+        btn.disabled = true;
+      }
+    } catch (e) {
+      indicatorState.supported = false;
+      desc.textContent = '读取失败：请确认已登录 UFI-TOOLS 后重试';
+      btn.disabled = true;
+    }
+  }
+
+  async function toggleIndicator() {
+    if (indicatorState.busy) return;
+    if (typeof login !== 'function' || typeof postData !== 'function') {
+      toast('当前页面环境不支持该操作', 'red');
+      return;
+    }
+    indicatorState.busy = true;
+    const btn = document.getElementById('v50led-indicator-btn');
+    if (btn) btn.disabled = true;
+    try {
+      const cookie = await login();
+      if (!cookie) {
+        toast('登录设备后台失败，请确认已登录 UFI-TOOLS', 'red');
+        return;
+      }
+      const next = !indicatorState.on;
+      const res = await postData(cookie, {
+        goformId: 'INDICATOR_LIGHT_SETTING',
+        indicator_light_switch: next ? '1' : '0'
+      });
+      let json = null;
+      try { json = await res.json(); } catch (e) {}
+      if (json && json.result === 'success') {
+        toast(next ? '设备指示灯已开启' : '设备指示灯已关闭', 'green');
+      } else {
+        toast('切换失败：' + (json && json.result ? json.result : '未知错误'), 'red');
+      }
+    } catch (e) {
+      toast('切换失败：' + (e && e.message ? e.message : '网络错误'), 'red');
+    } finally {
+      indicatorState.busy = false;
+      await refreshIndicator();
+    }
+  }
+
+  // ============================================================
+  // 12. 入口按钮与 UTools-Beautifier（Web重构）集成
+  //     - 单独安装：按钮挂到原生「功能列表」，页面重绘后自动补回
+  //     - 安装 Web重构：按钮归入「扩展工具箱」；「扩展」分组内显示可折叠的
+  //       V50-LED 灯带面板（不修改 Beautifier 首页）
+  //     - 与两个插件的安装先后顺序无关
+  // ============================================================
+  function getNativeButtonHost() {
+    return document.querySelector('.func_list_container .collapse_box.actions-buttons') ||
+      document.querySelector('.func_list_container .actions-buttons') ||
+      document.querySelector('.func_list_container .collapse_box') ||
+      document.querySelector('.collapse_box');
+  }
+
+  function isInsideAnyToolbox(el) {
+    if (!el || !el.closest) return false;
+    return !!el.closest('#' + BEAUTIFIER_TOOLBOX_ID + ', #kn-toolbox-secondary-buttons, #toolbox_buttons, #secondary_menu_buttons');
+  }
+
+  function ensureMainButton() {
+    if (!mainBtn) {
+      const btn = document.createElement('button');
+      btn.id = MAIN_BTN_ID;
+      btn.type = 'button';
+      btn.className = 'btn';
+      btn.textContent = 'V50-LED 灯效';
+      btn.title = 'V50-LED 虚拟灯带：灯效 / 网速 / 信号质量';
+      btn.addEventListener('click', () => openModal());
+      mainBtn = btn;
+    }
+    const btn = mainBtn;
+
+    // 已被任一收纳工具箱接管（Web重构扩展工具箱 / UTools-Beautifier 收纳箱）→ 不再搬动
+    if (btn.isConnected && isInsideAnyToolbox(btn)) return;
+
+    const toolbox = document.getElementById(BEAUTIFIER_TOOLBOX_ID);
+    if (toolbox) {
+      if (btn.parentElement !== toolbox) {
+        btn.classList.remove('v50led-fab', 'kn-home-function-hidden');
+        btn.removeAttribute('data-kn-home-function-hidden');
+        btn.removeAttribute('data-kn-native-function-baseline');
+        btn.style.display = '';
+        btn.classList.add('kn-toolbox-captured');
+        toolbox.appendChild(btn);
+        try {
+          if (window.KanoWebOS && typeof window.KanoWebOS.applyToolboxRouting === 'function') {
+            window.KanoWebOS.applyToolboxRouting();
+          }
+        } catch (e) {}
+      }
+      return;
+    }
+
+    const host = getNativeButtonHost();
+    if (host) {
+      if (btn.parentElement !== host) {
+        btn.classList.remove('v50led-fab', 'kn-toolbox-captured', 'kn-home-function-hidden');
+        btn.removeAttribute('data-kn-home-function-hidden');
+        btn.removeAttribute('data-kn-native-function-baseline');
+        btn.style.display = '';
+        host.appendChild(btn);
+      }
+      return;
+    }
+
+    // 兜底：页面结构异常时先以左下角胶囊入口呈现，等原生列表出现后再归位
+    if (btn.parentElement !== document.body) {
+      btn.classList.add('v50led-fab');
+      document.body.appendChild(btn);
+    }
+  }
+
+  function isBeautifierActive() {
+    return !!(window.KanoWebOS || document.getElementById('kn-home-dashboard') || document.getElementById('kn-toolbox-wrapper'));
+  }
+
+  function getBeautifierGroup() {
+    const active = document.querySelector('.kn-nav-btn.active[data-group]');
+    return active ? active.getAttribute('data-group') : null;
+  }
+
+  function updateExtPanel() {
+    if (!panelEl) return;
+    if (extStatusEl) {
+      const label = runtime.label || modeName();
+      if (extStatusEl.textContent !== label) extStatusEl.textContent = label;
+    }
+    if (extWidgetBtn) {
+      const text = cfg.enabled ? '隐藏灯带' : '显示灯带';
+      if (extWidgetBtn.textContent !== text) extWidgetBtn.textContent = text;
+    }
+    if (extPowerBtn) {
+      extPowerBtn.classList.toggle('is-on', !!cfg.ledOn);
+      extPowerBtn.setAttribute('aria-checked', cfg.ledOn ? 'true' : 'false');
+      const tip = cfg.ledOn ? 'LED 开关：点击关闭 LED' : 'LED 开关：点击开启 LED';
+      if (extPowerBtn.title !== tip) extPowerBtn.title = tip;
+      if (extPowerLabel) {
+        const text = cfg.ledOn ? 'LED 开' : 'LED 关';
+        if (extPowerLabel.textContent !== text) extPowerLabel.textContent = text;
+      }
+    }
+  }
+
+  function applyExtCollapse() {
+    if (!panelEl) return;
+    const collapsed = !!cfg.panelCollapsed;
+    panelEl.classList.toggle('is-collapsed', collapsed);
+    if (extToggleBtn) {
+      const text = collapsed ? '展开 ▸' : '收起 ▾';
+      if (extToggleBtn.textContent !== text) extToggleBtn.textContent = text;
+      extToggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+    const head = panelEl.querySelector('#v50led-ext-head');
+    if (head) head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  }
+
+  function syncExtControls() {
+    if (!panelEl) return;
+    const qa = (sel) => Array.prototype.slice.call(panelEl.querySelectorAll(sel));
+    qa('[data-ext-content]').forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-ext-content') === cfg.content));
+    qa('[data-ext-effect]').forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-ext-effect') === cfg.effect));
+    const effectRow = panelEl.querySelector('#v50led-ext-effect-row');
+    if (effectRow) effectRow.style.display = cfg.content === 'effect' ? '' : 'none';
+    qa('[data-ext-bind]').forEach((el) => {
+      const k = el.getAttribute('data-ext-bind');
+      if (k === 'color' || k === 'color2') {
+        if (el.value !== cfg[k]) el.value = cfg[k];
+      } else if (k === 'brightnessPct') {
+        const v = String(Math.round(cfg.brightness * 100));
+        if (el.value !== v) el.value = v;
+      } else if (k === 'speedPct') {
+        const v = String(Math.round(cfg.speed * 100));
+        if (el.value !== v) el.value = v;
+      }
+    });
+    qa('[data-ext-val]').forEach((el) => {
+      const k = el.getAttribute('data-ext-val');
+      if (k === 'brightnessPct') el.textContent = Math.round(cfg.brightness * 100) + '%';
+      else if (k === 'speedPct') el.textContent = Number(cfg.speed).toFixed(2) + '×';
+    });
+  }
+
+  function buildExtPanel() {
+    const el = document.createElement('section');
+    el.id = EXT_PANEL_ID;
+    el.setAttribute('aria-label', 'V50-LED 灯带');
+    const contentChips = CONTENTS.map((c) =>
+      '<button type="button" class="v50led-ext-chip" data-ext-content="' + c.id + '" title="' + c.desc + '">' + c.name + '</button>'
+    ).join('');
+    const effectChips = EFFECTS.filter((e) => e.id !== 'off').map((e) =>
+      '<button type="button" class="v50led-ext-chip" data-ext-effect="' + e.id + '" title="' + e.desc + '">' + e.name + '</button>'
+    ).join('');
+    el.innerHTML =
+      '<div class="v50led-ext-head" id="v50led-ext-head" role="button" tabindex="0" aria-expanded="true" title="点击展开 / 收起">' +
+        '<span class="v50led-ext-badge">LED</span>' +
+        '<span class="v50led-ext-title">V50-LED 灯带</span>' +
+        '<span class="v50led-ext-status" id="v50led-ext-status">—</span>' +
+        '<span class="v50led-ext-spacer"></span>' +
+        '<button type="button" class="v50led-ext-power is-on" data-ext-act="power" id="v50led-ext-power-btn" role="switch" aria-checked="true" title="LED 开关：点击关闭 LED">' +
+          '<span class="v50led-ext-power-track"><span class="v50led-ext-power-knob"></span></span>' +
+          '<span class="v50led-ext-power-label" id="v50led-ext-power-label">LED 开</span>' +
+        '</button>' +
+        '<button type="button" class="v50led-ext-btn primary" data-ext-act="console">控制台</button>' +
+        '<button type="button" class="v50led-ext-btn" data-ext-act="widget" id="v50led-ext-widget-btn">隐藏灯带</button>' +
+        '<button type="button" class="v50led-ext-toggle" data-ext-act="collapse" id="v50led-ext-toggle" aria-expanded="true">收起 ▾</button>' +
+      '</div>' +
+      '<div class="v50led-ext-body" id="v50led-ext-body">' +
+        '<canvas id="v50led-ext-canvas" title="点击打开 V50-LED 控制台"></canvas>' +
+        '<div class="v50led-ext-row">' +
+          '<span class="v50led-ext-label">显示内容</span>' +
+          '<div class="v50led-ext-chips">' + contentChips + '</div>' +
+        '</div>' +
+        '<div class="v50led-ext-row" id="v50led-ext-effect-row">' +
+          '<span class="v50led-ext-label">灯效模式</span>' +
+          '<div class="v50led-ext-chips">' + effectChips + '</div>' +
+        '</div>' +
+        '<div class="v50led-ext-row">' +
+          '<span class="v50led-ext-label">颜色</span>' +
+          '<div class="v50led-ext-chips">' +
+            '<input type="color" class="v50led-ext-color" data-ext-bind="color" title="主色" aria-label="主色">' +
+            '<input type="color" class="v50led-ext-color" data-ext-bind="color2" title="副色" aria-label="副色">' +
+            '<label class="v50led-ext-slider">亮度<input type="range" min="15" max="100" step="1" data-ext-bind="brightnessPct" aria-label="亮度"><span class="v50led-ext-val" data-ext-val="brightnessPct">90%</span></label>' +
+            '<label class="v50led-ext-slider">速度<input type="range" min="25" max="300" step="5" data-ext-bind="speedPct" aria-label="速度"><span class="v50led-ext-val" data-ext-val="speedPct">1.00×</span></label>' +
+          '</div>' +
+        '</div>' +
+        '<div class="v50led-ext-row">' +
+          '<span class="v50led-ext-hint">V50 硬件固定 6 颗 LED · 更多设置（进度条颜色 / 数据源 / 设备物理指示灯）请打开控制台</span>' +
+        '</div>' +
+      '</div>';
+
+    const toggleCollapse = () => {
+      cfg.panelCollapsed = !cfg.panelCollapsed;
+      saveConfig();
+      applyExtCollapse();
+    };
+
+    const head = el.querySelector('#v50led-ext-head');
+    head.addEventListener('click', (e) => {
+      const t = e.target;
+      if (!(t instanceof Element)) return;
+      const actEl = t.closest('[data-ext-act]');
+      if (actEl) {
+        const act = actEl.getAttribute('data-ext-act');
+        if (act === 'console') openModal();
+        else if (act === 'widget') toggleWidgetVisible();
+        else if (act === 'power') toggleLedPower();
+        else if (act === 'collapse') toggleCollapse();
+        return;
+      }
+      toggleCollapse();
+    });
+    head.addEventListener('keydown', (e) => {
+      if (e.target !== head) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleCollapse(); }
+    });
+
+    el.addEventListener('click', (e) => {
+      const t = e.target;
+      if (!(t instanceof Element)) return;
+      if (t.id === 'v50led-ext-canvas') { openModal(); return; }
+      const contentBtn = t.closest('[data-ext-content]');
+      if (contentBtn) { cfg.content = contentBtn.getAttribute('data-ext-content'); cfg.ledOn = true; afterChange(); return; }
+      const effectBtn = t.closest('[data-ext-effect]');
+      if (effectBtn) {
+        const eff = effectBtn.getAttribute('data-ext-effect');
+        cfg.effect = eff;
+        if (eff !== 'off') cfg.lastEffect = eff;
+        cfg.ledOn = true;
+        if (cfg.content !== 'effect') cfg.content = 'effect';
+        afterChange();
+        return;
+      }
+    });
+    el.addEventListener('input', (e) => {
+      const t = e.target;
+      if (!(t instanceof Element)) return;
+      const bind = t.getAttribute && t.getAttribute('data-ext-bind');
+      if (!bind) return;
+      applyBind(bind, t);
+      syncExtControls();
+    });
+
+    panelEl = el;
+    extCanvas = el.querySelector('#v50led-ext-canvas');
+    extStatusEl = el.querySelector('#v50led-ext-status');
+    extWidgetBtn = el.querySelector('#v50led-ext-widget-btn');
+    extToggleBtn = el.querySelector('#v50led-ext-toggle');
+    extPowerBtn = el.querySelector('#v50led-ext-power-btn');
+    extPowerLabel = el.querySelector('#v50led-ext-power-label');
+  }
+
+  function ensureExtPanel() {
+    const container = document.querySelector('.container');
+    const nav = document.querySelector('.kn-nav-btn[data-group="extensions"]');
+    if (!container || !nav || !isBeautifierActive()) {
+      if (panelEl) { try { panelEl.remove(); } catch (e) {} }
+      panelEl = null; extCanvas = null; extStatusEl = null; extWidgetBtn = null; extToggleBtn = null; extPowerBtn = null; extPowerLabel = null;
+      return;
+    }
+    if (!panelEl) buildExtPanel();
+    if (panelEl.parentElement !== container) container.appendChild(panelEl);
+    panelEl.style.display = getBeautifierGroup() === 'extensions' ? '' : 'none';
+    applyExtCollapse();
+    syncExtControls();
+    updateExtPanel();
+  }
+
+  function syncTheme() {
+    const light = document.documentElement.classList.contains('kn-theme-light');
+    if (widget) widget.classList.toggle('v50led-light', light);
+    if (modal) modal.classList.toggle('v50led-light', light);
+  }
+
+  function syncBeautifierIntegration() {
+    ensureMainButton();
+    if (isBeautifierActive()) ensureExtPanel();
+    else if (panelEl) {
+      try { panelEl.remove(); } catch (e) {}
+      panelEl = null; extCanvas = null; extStatusEl = null; extWidgetBtn = null; extToggleBtn = null; extPowerBtn = null; extPowerLabel = null;
+    }
+    syncTheme();
+  }
+
+  // ============================================================
+  // 13. 渲染循环 / 标签刷新
+  // ============================================================
+  function updateLabels() {
+    computeRuntime();
+    if (wLabelEl) wLabelEl.textContent = cfg.widget.showLabel ? runtime.label : '';
+    if (wModeEl) wModeEl.textContent = cfg.ledOn ? modeName() : '已关闭';
+    if (liveDot) {
+      liveDot.classList.toggle('is-off', !cfg.ledOn);
+      liveDot.classList.toggle('is-wait', cfg.ledOn && needsData() && !runtime.available);
+    }
+    if (wPowerBtn) {
+      wPowerBtn.classList.toggle('is-on', !!cfg.ledOn);
+      wPowerBtn.title = cfg.ledOn ? '关闭 LED' : '开启 LED';
+      wPowerBtn.setAttribute('aria-pressed', cfg.ledOn ? 'true' : 'false');
+    }
+    if (previewLabelEl) previewLabelEl.textContent = runtime.label;
+    if (previewHintEl) previewHintEl.textContent = !cfg.ledOn ? '已关闭' : (needsData() ? (runtime.available ? '实时数据' : '等待数据…') : '实时预览');
+    updateExtPanel();
+  }
+
+  function loop(ts) {
+    rafId = requestAnimationFrame(loop);
+    if (ts - lastFrame < 30) return; // 约 33fps，降低设备负载
+    lastFrame = ts;
+    if (document.hidden) return;
+
+    const t = ts / 1000;
+    if (isWidgetVisible() && widgetCanvas) renderStrip(widgetCanvas, t);
+    if (modalOpen && previewCanvas) renderStrip(previewCanvas, t);
+    if (extCanvas && extCanvas.isConnected && extCanvas.clientWidth > 2) renderStrip(extCanvas, t);
+
+    if (ts - lastLabelAt > 180) {
+      lastLabelAt = ts;
+      updateLabels();
+    }
+  }
+
+  // ============================================================
+  // 14. 启动 / 销毁
+  // ============================================================
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape' && modalOpen) closeModal();
+  };
+  const onResize = () => {
+    if (isWidgetVisible()) placeWidget();
+  };
+  // 切换 Beautifier 顶栏分组时立即同步「扩展」面板显隐（兜底由 1s 定时器处理）
+  const onDocClick = (e) => {
+    const t = e.target;
+    if (t instanceof Element && t.closest && t.closest('.kn-nav-btn')) {
+      setTimeout(ensureExtPanel, 60);
+    }
+  };
+
+  function start() {
+    injectStyle();
+    buildWidget();
+    buildModal();
+    syncBeautifierIntegration();
+    applyWidgetStyle();
+    syncControls();
+    updateLabels();
+
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('click', onDocClick, true);
+    window.addEventListener('resize', onResize);
+
+    pollTimer = setInterval(() => { syncBeautifierIntegration(); poll(); }, 1000);
+    poll();
+    rafId = requestAnimationFrame(loop);
+
+    console.log('[V50LED] v' + VERSION + ' 已加载');
+  }
+
+  function destroy() {
+    cancelAnimationFrame(rafId);
+    clearInterval(pollTimer);
+    clearTimeout(saveTimer);
+    document.removeEventListener('keydown', onKeyDown);
+    document.removeEventListener('click', onDocClick, true);
+    window.removeEventListener('resize', onResize);
+    [WIDGET_ID, MODAL_ID, STYLE_ID, MAIN_BTN_ID, EXT_PANEL_ID].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.remove();
+    });
+    panelEl = null; extCanvas = null; extStatusEl = null; extWidgetBtn = null; extToggleBtn = null; extPowerBtn = null; extPowerLabel = null;
+    if (window.V50LED) { try { delete window.V50LED; } catch (e) { window.V50LED = undefined; } }
+  }
+
+  // ============================================================
+  // 15. 公开 API
+  // ============================================================
+  window.V50LED = {
+    version: VERSION,
+    open: openModal,
+    close: closeModal,
+    showWidget() { cfg.enabled = true; persistNow(); applyWidgetStyle(); if (modalOpen) syncControls(); updateLabels(); },
+    hideWidget() { cfg.enabled = false; persistNow(); applyWidgetStyle(); if (modalOpen) syncControls(); updateLabels(); },
+    toggleWidget: toggleWidgetVisible,
+    setLedOn(on) { setLedOn(on, { silent: true }); },
+    toggleLed() { toggleLedPower(); },
+    getConfig() { return deepClone(cfg); },
+    setConfig(patch) {
+      if (!patch || typeof patch !== 'object') return;
+      Object.keys(patch).forEach((k) => {
+        if (k === 'widget' && patch.widget && typeof patch.widget === 'object') {
+          Object.keys(patch.widget).forEach((wk) => { if (wk in DEFAULTS.widget) cfg.widget[wk] = patch.widget[wk]; });
+        } else if (k in DEFAULTS) {
+          cfg[k] = patch[k];
+        }
+      });
+      cfg.ledCount = LED_COUNT;
+      persistNow();
+      applyWidgetStyle();
+      syncControls();
+      refreshBadges();
+      updateLabels();
+      if (cfg.ledOn) poll();
+    },
+    refresh: poll,
+    destroy
+  };
+
+  // 等 DOM 就绪后启动（正常由 main.js 注入时 DOM 已就绪）
+  if (document.body) start();
+  else document.addEventListener('DOMContentLoaded', start, { once: true });
+})();
+//</script>

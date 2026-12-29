@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>V50-LED 本地预览（双击即可查看灯效）</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(900px 400px at 10% -10%, rgba(56, 189, 248, .14), transparent 60%),
+      radial-gradient(800px 400px at 100% 0%, rgba(99, 102, 241, .14), transparent 55%),
+      #0a0e16;
+    color: #e7edf6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 26px; border-bottom: 1px solid rgba(255,255,255,.07);
+    background: rgba(10,14,22,.8); position: sticky; top: 0; z-index: 10; backdrop-filter: blur(10px);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: .04em; }
+  .brand i { width: 10px; height: 10px; border-radius: 50%; background: #22d3ee; box-shadow: 0 0 12px #22d3ee; }
+  .brand small { font-weight: 500; color: rgba(231,237,246,.45); font-size: 11px; margin-left: 6px; }
+  .topbar .right { font-size: 12px; color: rgba(231,237,246,.5); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 26px 22px 120px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: rgba(231,237,246,.45); font-size: 13px; margin-bottom: 22px; }
+  .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 26px; }
+  .card {
+    padding: 16px; border-radius: 16px; border: 1px solid rgba(255,255,255,.07);
+    background: linear-gradient(180deg, rgba(255,255,255,.045), rgba(255,255,255,.02));
+  }
+  .card .k { font-size: 11px; color: rgba(231,237,246,.45); margin-bottom: 8px; }
+  .card .v { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .card .v small { font-size: 12px; font-weight: 500; color: rgba(231,237,246,.5); margin-left: 4px; }
+  .func_list_container { border: 1px solid rgba(255,255,255,.07); border-radius: 18px; padding: 18px; background: rgba(255,255,255,.02); }
+  .func_list_container h3 { margin: 0 0 12px; font-size: 14px; color: rgba(231,237,246,.8); }
+  .collapse_box { display: flex; flex-wrap: wrap; gap: 8px; }
+  .btn {
+    padding: 9px 16px; border-radius: 11px; border: 1px solid rgba(255,255,255,.1);
+    background: rgba(255,255,255,.05); color: #e7edf6; font-size: 13px; cursor: pointer;
+  }
+  .btn:hover { background: rgba(255,255,255,.09); }
+  #toastContainer { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 9999999; }
+  .mock-toast { padding: 10px 16px; border-radius: 12px; background: rgba(16,23,36,.94); border: 1px solid rgba(255,255,255,.12); font-size: 13px; box-shadow: 0 12px 30px rgba(0,0,0,.5); }
+  .mock-toast.green { color: #6ee7b7; }
+  .mock-toast.red { color: #fca5a5; }
+  #errbox { display: none; position: fixed; left: 12px; top: 12px; right: 12px; z-index: 99999999; padding: 12px 16px; border-radius: 12px; background: rgba(127,29,29,.95); color: #fff; font: 12px/1.5 monospace; white-space: pre-wrap; }
+  @media (max-width: 760px) { .cards { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<div id="errbox"></div>
+<div class="topbar">
+  <div class="brand"><i></i>UFI-TOOLS <small>本地模拟页面 · V50-LED 预览</small></div>
+  <div class="right">192.168.100.1:2333</div>
+</div>
+<div class="wrap">
+  <h1>设备概览</h1>
+  <div class="sub">这是模拟的 UFI-TOOLS 页面环境，用于本地预览 V50-LED 插件效果</div>
+  <div class="cards">
+    <div class="card"><div class="k">实时下行</div><div class="v" id="mock-rx">-<small>MB/s</small></div></div>
+    <div class="card"><div class="k">实时上行</div><div class="v" id="mock-tx">-<small>MB/s</small></div></div>
+    <div class="card"><div class="k">5G RSRP</div><div class="v" id="mock-rsrp">-<small>dBm</small></div></div>
+    <div class="card"><div class="k">信号格</div><div class="v" id="mock-bars">-<small>/5</small></div></div>
+  </div>
+  <div class="func_list_container">
+    <h3>功能列表</h3>
+    <div class="collapse_box actions-buttons">
+      <button class="btn" type="button">设备状态</button>
+      <button class="btn" type="button">WIFI设置</button>
+      <button class="btn" type="button">短信收发</button>
+      <button class="btn" type="button">流量管理</button>
+      <button class="btn" type="button">指示灯</button>
+    </div>
+  </div>
+</div>
+<div id="toastContainer"></div>
+
+<script>
+/* ============ 模拟 UFI-TOOLS 页面全局能力 ============ */
+window.__MOCK__ = {
+  t0: Date.now(),
+  indicatorOn: true,
+  postCount: 0
+};
+
+function createToast(msg, color) {
+  var c = document.getElementById('toastContainer');
+  var el = document.createElement('div');
+  el.className = 'mock-toast ' + (color || 'green');
+  el.textContent = msg;
+  c.appendChild(el);
+  setTimeout(function () { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, 1800);
+  setTimeout(function () { el.remove(); }, 2200);
+}
+
+function mockSnapshot() {
+  var t = (Date.now() - window.__MOCK__.t0) / 1000;
+  // 下行 0.5 ~ 9.5 MB/s 波动，上行 0.1 ~ 1.6 MB/s
+  var rxMB = 4.5 + 4.2 * Math.sin(t * 0.55) + 0.6 * Math.sin(t * 2.7) + 0.3 * Math.sin(t * 7.1);
+  var txMB = 0.8 + 0.6 * Math.sin(t * 0.9 + 1.2) + 0.15 * Math.sin(t * 5.3);
+  rxMB = Math.max(0.05, rxMB);
+  txMB = Math.max(0.02, txMB);
+  var rsrp = Math.round(-86 + 7 * Math.sin(t * 0.23) + 2 * Math.sin(t * 1.9));
+  var sinr = Math.round(18 + 6 * Math.sin(t * 0.31 + 0.6));
+  var bars = Math.max(1, Math.min(5, Math.round(3.6 + 1.3 * Math.sin(t * 0.23))));
+  return {
+    realtime_rx_thrpt: String(Math.round(rxMB * 1024 * 1024)),
+    realtime_tx_thrpt: String(Math.round(txMB * 1024 * 1024)),
+    network_signalbar: String(bars),
+    rssi: String(-60 - Math.round(bars * 3)),
+    lte_rsrp: '',
+    Z5g_rsrp: String(rsrp),
+    Nr_snr: String(sinr),
+    Lte_snr: '',
+    network_type: '5G',
+    network_provider: '中国移动',
+    ppp_status: 'ppp_connected',
+    indicator_light_switch: window.__MOCK__.indicatorOn ? '1' : '0',
+    _mock: true
+  };
+}
+
+/* 页面自带的 getData（带签名）——这里用 mock 实现 */
+async function getData(params) {
+  await new Promise(function (r) { setTimeout(r, 30); });
+  var snap = mockSnapshot();
+  var cmd = params && params.get ? (params.get('cmd') || '') : '';
+  if (cmd === 'indicator_light_switch') {
+    return { indicator_light_switch: window.__MOCK__.indicatorOn ? '1' : '0' };
+  }
+  return snap;
+}
+
+async function login() { return 'mock-cookie-123'; }
+
+async function postData(cookie, data) {
+  window.__MOCK__.postCount++;
+  await new Promise(function (r) { setTimeout(r, 120); });
+  if (data && data.goformId === 'INDICATOR_LIGHT_SETTING') {
+    window.__MOCK__.indicatorOn = String(data.indicator_light_switch) === '1';
+    return { json: async function () { return { result: 'success' }; } };
+  }
+  return { json: async function () { return { result: 'success' }; } };
+}
+
+var common_headers = { referer: '/api/index.html', host: '/api', origin: '/api', authorization: null };
+
+/* 刷新 mock 概览卡片 */
+setInterval(function () {
+  var s = mockSnapshot();
+  var rx = Number(s.realtime_rx_thrpt) / 1048576;
+  var tx = Number(s.realtime_tx_thrpt) / 1048576;
+  var rxEl = document.getElementById('mock-rx');
+  var txEl = document.getElementById('mock-tx');
+  var rEl = document.getElementById('mock-rsrp');
+  var bEl = document.getElementById('mock-bars');
+  if (rxEl) rxEl.innerHTML = rx.toFixed(1) + '<small>MB/s</small>';
+  if (txEl) txEl.innerHTML = tx.toFixed(2) + '<small>MB/s</small>';
+  if (rEl) rEl.innerHTML = s.Z5g_rsrp + '<small>dBm</small>';
+  if (bEl) bEl.innerHTML = s.network_signalbar + '<small>/5</small>';
+}, 500);
+
+/* 错误捕获，直接显示在页面上，方便截图排查 */
+window.addEventListener('error', function (e) {
+  var box = document.getElementById('errbox');
+  box.style.display = 'block';
+  box.textContent += '[JS ERROR] ' + e.message + ' @ ' + (e.filename || '') + ':' + e.lineno + '\n';
+});
+window.addEventListener('unhandledrejection', function (e) {
+  var box = document.getElementById('errbox');
+  box.style.display = 'block';
+  box.textContent += '[PROMISE] ' + (e.reason && e.reason.message ? e.reason.message : e.reason) + '\n';
+});
+</script>
+<script src="./V50-LED_v1.3.0.js"></script>
+<script>
+/* 预览控制：?open=1 打开面板；?tab=content|settings 切页；?hide=1 隐藏灯条 */
+(function () {
+  var q = new URLSearchParams(location.search);
+  if (q.get('hide') === '1' && window.V50LED) window.V50LED.hideWidget();
+  if (q.get('open') === '1' && window.V50LED) {
+    setTimeout(function () {
+      window.V50LED.open();
+      var tab = q.get('tab');
+      if (tab) {
+        var btn = document.querySelector('#v50led-modal [data-tab="' + tab + '"]');
+        if (btn) btn.click();
+      }
+    }, 150);
+  }
+})();
+</script>
+</body>
+</html>
