@@ -51,6 +51,8 @@
   const MAIN_BTN_ID = 'v50led_main_btn';
   const EXT_PANEL_ID = 'v50led-ext-panel';
   const PORTAL_ID = 'v50led-portal';
+  // 设备端常驻守护脚本（base64）：浏览器关闭后由它继续驱动真机 LED
+  const DAEMON_B64 = 'IyEvc3lzdGVtL2Jpbi9zaApEPS9kYXRhL2xvY2FsL3RtcApMMT0iIjtMMj0iIjtMMz0iIjtMND0iIjtMNT0iIjtMNj0iIjtMNz0iIjtMOD0iIjtMOT0iIjtMMTA9IiI7TDExPSIiO0wxMj0iIjtMMTM9IiI7TDE0PSIiO0wxNT0iIjtMMTY9IiIKcmVzZXRfbGFzdCgpIHsKICBMMT0iIjtMMj0iIjtMMz0iIjtMND0iIjtMNT0iIjtMNj0iIjtMNz0iIjtMOD0iIjtMOT0iIjtMMTA9IiI7TDExPSIiO0wxMj0iIjtMMTM9IiI7TDE0PSIiO0wxNT0iIjtMMTY9IiIKfQp3cml0ZV9mcmFtZSgpIHsKICBpPTEKICBjbWQ9IiIKICB3aGlsZSBbICRpIC1sZSAxNiBdOyBkbwogICAgZXZhbCAibnY9XCR7JGl9IgogICAgZXZhbCAib3Y9XCRMJGkiCiAgICBpZiBbICIkbnYiICE9ICIkb3YiIF07IHRoZW4KICAgICAgcj0kKCgzMiArIGkgLSAxKSkKICAgICAgaHI9JChwcmludGYgJzB4JTAyeCcgJHIpCiAgICAgIGh2PSQocHJpbnRmICcweCUwMngnICRudikKICAgICAgY21kPSIkY21kIC9zeXN0ZW0vYmluL2kyY3NldCAtZnkgMyAweDViICRociAkaHYgYjsiCiAgICAgIGV2YWwgIkwkaT0kbnYiCiAgICBmaQogICAgaT0kKChpKzEpKQogIGRvbmUKICBpZiBbIC1uICIkY21kIiBdOyB0aGVuIHNoIC1jICIkY21kIjsgZmkKICBlY2hvICIkMSAkMiAkMyAkNCAkNSAkNiAkNyAkOCAkOSAkezEwfSAkezExfSAkezEyfSAkezEzfSAkezE0fSAkezE1fSAkezE2fSIgPiAkRC92NTBsZWRfbGFzdC50eHQgMj4vZGV2L251bGwKfQpsYXN0X2ZtPSIiCmlkeD0wCnRpY2s9MApjdXJfdGVtcD0wCndoaWxlIHRydWU7IGRvCiAgaWYgWyAhIC1mICREL3Y1MGxlZF9lbmFibGVkIF07IHRoZW4gc2xlZXAgMC41OyBjb250aW51ZTsgZmkKICBlbj0kKGNhdCAkRC92NTBsZWRfZW5hYmxlZCAyPi9kZXYvbnVsbCkKICBpZiBbICIkZW4iICE9ICIxIiBdOyB0aGVuIHNsZWVwIDAuNTsgY29udGludWU7IGZpCiAgbm93PSQoZGF0ZSArJXMpCiAgaGI9JChjYXQgJEQvdjUwbGVkX2hlYXJ0YmVhdCAyPi9kZXYvbnVsbCkKICBjYXNlICIkaGIiIGluICcnfCpbITAtOV0qKSBoYj0wOzsgZXNhYwogIGlmIFsgJCgobm93IC0gaGIpKSAtbGUgNCBdOyB0aGVuIHNsZWVwIDAuMjsgY29udGludWU7IGZpCiAgZm09JChzdGF0IC1jICVZICREL3Y1MGxlZF9mcmFtZXMuc2ggMj4vZGV2L251bGwpCiAgY2FzZSAiJGZtIiBpbiAnJ3wqWyEwLTldKikgZm09MDs7IGVzYWMKICBpZiBbICIkZm0iICE9ICIkbGFzdF9mbSIgXTsgdGhlbgogICAgLiAkRC92NTBsZWRfZnJhbWVzLnNoIDI+L2Rldi9udWxsCiAgICBsYXN0X2ZtPSIkZm0iCiAgICByZXNldF9sYXN0CiAgICBpZHg9MAogICAgdGljaz0wCiAgICAvc3lzdGVtL2Jpbi9pMmNzZXQgLWZ5IDMgMHg1YiAweDExIDB4MDEgYgogICAgL3N5c3RlbS9iaW4vaTJjc2V0IC1meSAzIDB4NWIgMHgxMiAweDAwIGIKICAgIC9zeXN0ZW0vYmluL2kyY3NldCAtZnkgMyAweDViIDB4MTMgMHgwMCBiCiAgZmkKICBpZiBbICIkTU9ERSIgPSAidGVtcCIgXTsgdGhlbgogICAgdGljaz0kKCh0aWNrICsgMSkpCiAgICBpZiBbICQoKHRpY2sgJSA1KSkgLWVxIDEgXTsgdGhlbgogICAgICBtdD0wCiAgICAgIGZvciB6IGluIC9zeXMvY2xhc3MvdGhlcm1hbC90aGVybWFsX3pvbmUqL3RlbXA7IGRvCiAgICAgICAgdHY9JChjYXQgIiR6IiAyPi9kZXYvbnVsbCkKICAgICAgICBjYXNlICIkdHYiIGluICcnfCpbITAtOS1dKikgY29udGludWU7OyBlc2FjCiAgICAgICAgaWYgWyAiJHR2IiAtZ3QgIiRtdCIgXTsgdGhlbiBtdD0kdHY7IGZpCiAgICAgIGRvbmUKICAgICAgY3VyX3RlbXA9JG10CiAgICBmaQogICAgaWYgWyAiJGN1cl90ZW1wIiAtbGUgJCgoVEVNUF9MT1cgKiAxMDAwKSkgXTsgdGhlbiBmcj0iJExPVyIKICAgIGVsaWYgWyAiJGN1cl90ZW1wIiAtbGUgJCgoVEVNUF9ISUdIICogMTAwMCkpIF07IHRoZW4gZnI9IiRNSUQiCiAgICBlbHNlIGZyPSIkSElHSCI7IGZpCiAgICBpZiBbICIkVEVNUF9CTElOSyIgPSAiMSIgXSAmJiBbICIke1RFTVBfQkxJTktfTVM6LTUwMH0iIC1ndCAwIF07IHRoZW4KICAgICAgaGFsZj0kKChURU1QX0JMSU5LX01TIC8gMTAwKSkKICAgICAgaWYgWyAiJGhhbGYiIC1sdCAxIF07IHRoZW4gaGFsZj0xOyBmaQogICAgICBpZiBbICQoKCh0aWNrIC8gaGFsZikgJSAyKSkgLWVxIDEgXTsgdGhlbiBmcj0iMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCI7IGZpCiAgICBmaQogICAgd3JpdGVfZnJhbWUgJGZyCiAgICBzbGVlcCAwLjEKICBlbGlmIFsgIiRNT0RFIiA9ICJjbG9jayIgXTsgdGhlbgogICAgaWR4PSQoZGF0ZSArJVMpCiAgICBpZHg9JHtpZHgjMH0KICAgIGlmIFsgLXogIiRpZHgiIF07IHRoZW4gaWR4PTA7IGZpCiAgICBldmFsICJmcj1cJEYkaWR4IgogICAgaWYgWyAtbiAiJGZyIiBdOyB0aGVuIHdyaXRlX2ZyYW1lICRmcjsgZmkKICAgIHNsZWVwIDAuMgogIGVsc2UKICAgIGNudD0ke0NPVU5UOi0xfQogICAgaWYgWyAiJGNudCIgLWx0IDEgXTsgdGhlbiBjbnQ9MTsgZmkKICAgIGV2YWwgImZyPVwkRiRpZHgiCiAgICBpZiBbIC1uICIkZnIiIF07IHRoZW4gd3JpdGVfZnJhbWUgJGZyOyBmaQogICAgaWR4PSQoKCAoaWR4ICsgMSkgJSBjbnQgKSkKICAgIHNsZWVwICR7U0xFRVA6LTAuMX0KICBmaQpkb25lCg==';
   const BEAUTIFIER_TOOLBOX_ID = 'kn-toolbox-buttons';
   const LED_COUNT = 6; // V50 灯珠小板实物为 6 颗 LED
   const DATA_CMDS = 'realtime_rx_thrpt,realtime_tx_thrpt,network_signalbar,rssi,lte_rsrp,Z5g_rsrp,Nr_snr,Lte_snr,network_type,network_provider,ppp_status,cpu_temp,cpu_temp_list';
@@ -407,7 +409,11 @@
     calPrevLedOn: true,
     calStep: -1,
     calTimer: 0,
-    fps: 0
+    fps: 0,
+    daemonReady: false,   // 设备端常驻守护已安装并运行
+    daemonBusy: false,
+    daemonFramesSig: '',
+    lastHeartbeatAt: 0
   };
 
   // DOM 引用
@@ -1372,15 +1378,26 @@
       .v50led-lp-wheel { display: block; width: 176px; height: 176px; margin: 0 auto 8px; border-radius: 50%; cursor: crosshair; touch-action: none; }
       .v50led-lp-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
       .v50led-lp-swatch { width: 22px; height: 22px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.2); flex: 0 0 auto; }
-      .v50led-lp-hex { font-size: 11px; font-family: ui-monospace, Consolas, monospace; color: #a5f3fc; }
+      .v50led-lp-hex {
+        width: 76px; font-size: 11px; font-family: ui-monospace, Consolas, monospace; color: #a5f3fc;
+        background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 6px; padding: 3px 5px; outline: none; text-transform: uppercase;
+      }
+      .v50led-lp-hex:focus { border-color: #22d3ee; }
+      .v50led-led-popup.is-light .v50led-lp-hex { background: rgba(255, 255, 255, 0.9); border-color: rgba(15, 23, 42, 0.16); color: #0e7490; }
       .v50led-led-popup.is-light .v50led-lp-hex { color: #0e7490; }
       .v50led-lp-note { font-size: 10px; color: rgba(226, 234, 246, 0.5); margin-left: auto; white-space: nowrap; }
       .v50led-led-popup.is-light .v50led-lp-note { color: rgba(51, 65, 85, 0.6); }
       .v50led-lp-bright { display: flex; align-items: center; gap: 8px; }
       .v50led-lp-label { font-size: 11px; color: var(--v50-muted); flex: 0 0 auto; }
       .v50led-lp-bright input[type="range"] { flex: 1; min-width: 0; accent-color: #22d3ee; }
-      .v50led-lp-val { font-size: 11px; color: #a5f3fc; flex: 0 0 36px; text-align: right; font-variant-numeric: tabular-nums; }
-      .v50led-led-popup.is-light .v50led-lp-val { color: #0e7490; }
+      .v50led-lp-val {
+        width: 42px; flex: 0 0 42px; font-size: 11px; color: #a5f3fc; text-align: right; font-variant-numeric: tabular-nums;
+        background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 6px; padding: 3px 4px; outline: none;
+      }
+      .v50led-lp-val:focus { border-color: #22d3ee; }
+      .v50led-led-popup.is-light .v50led-lp-val { background: rgba(255, 255, 255, 0.9); border-color: rgba(15, 23, 42, 0.16); color: #0e7490; }
 
       .v50led-btn {
         padding: 9px 16px; border-radius: 12px; font-size: 13px; font-weight: 650;
@@ -1850,6 +1867,7 @@
     syncControls();
     updateLabels();
     pushHwLed(computeLeds(nowSec()), true);
+    syncDaemonFrames(false);
     if (next) poll();
     if (!opts || !opts.silent) toast(next ? 'LED 已开启' : 'LED 已关闭', 'green');
   }
@@ -2313,6 +2331,7 @@
     applyWidgetStyle();
     syncControls();
     updateLabels();
+    syncDaemonFrames(false);
     if (modalOpen) poll();
   }
 
@@ -2456,6 +2475,7 @@
     applyWidgetStyle();
     syncExtControls();
     updateExtPanel();
+    syncDaemonFrames(false);
   }
 
   function setText(sel, text) {
@@ -2635,13 +2655,13 @@
       '<canvas class="v50led-lp-wheel" data-lp-wheel width="352" height="352" aria-label="色盘"></canvas>' +
       '<div class="v50led-lp-row">' +
         '<span class="v50led-lp-swatch" data-lp-swatch></span>' +
-        '<span class="v50led-lp-hex" data-lp-hex>#FFFFFF</span>' +
+        '<input type="text" class="v50led-lp-hex" data-lp-hex value="#FFFFFF" maxlength="7" spellcheck="false" title="可输入 #RRGGBB" aria-label="颜色值">' +
         '<span class="v50led-lp-note" data-lp-note></span>' +
       '</div>' +
       '<div class="v50led-lp-bright">' +
         '<span class="v50led-lp-label">亮度</span>' +
         '<input type="range" min="0" max="100" step="1" data-lp-bright aria-label="LED 亮度">' +
-        '<span class="v50led-lp-val" data-lp-val>100%</span>' +
+        '<input type="number" class="v50led-lp-val" data-lp-val min="0" max="100" step="1" value="100" aria-label="LED 亮度数值">' +
       '</div>';
     getPortal().appendChild(el);
     ledPopup.el = el;
@@ -2655,11 +2675,39 @@
       setLedItem(ledPopup.idx, { on, bright: on && cur.bright <= 0 ? 100 : cur.bright });
     });
     const brEl = el.querySelector('[data-lp-bright]');
-    brEl.addEventListener('input', () => {
+    const numEl = el.querySelector('[data-lp-val]');
+    const applyBright = (raw) => {
       if (ledPopup.idx < 0) return;
-      const v = clamp(Number(brEl.value) || 0, 0, 100);
+      const v = clamp(Math.round(Number(raw) || 0), 0, 100);
       setLedItem(ledPopup.idx, { bright: v, on: v > 0 ? true : false });
+    };
+    brEl.addEventListener('input', () => applyBright(brEl.value));
+    numEl.addEventListener('input', () => { if (numEl.value !== '') applyBright(numEl.value); });
+    numEl.addEventListener('change', () => {
+      const v = clamp(Math.round(Number(numEl.value) || 0), 0, 100);
+      numEl.value = String(v);
+      applyBright(v);
     });
+    const hexEl = el.querySelector('[data-lp-hex]');
+    const normalizeHex = (raw) => {
+      let v = String(raw || '').trim();
+      if (!v) return null;
+      if (v[0] !== '#') v = '#' + v;
+      if (/^#[0-9a-fA-F]{3}$/.test(v)) v = '#' + v[1] + v[1] + v[2] + v[2] + v[3] + v[3];
+      return /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : null;
+    };
+    const applyHex = () => {
+      if (ledPopup.idx < 0) return;
+      const hex = normalizeHex(hexEl.value);
+      if (hex) setLedItem(ledPopup.idx, { color: hex, on: true });
+    };
+    hexEl.addEventListener('input', () => { if (normalizeHex(hexEl.value)) applyHex(); });
+    hexEl.addEventListener('change', () => {
+      const hex = normalizeHex(hexEl.value);
+      if (hex) { hexEl.value = hex.toUpperCase(); applyHex(); }
+      else { syncLedPopup(); }
+    });
+    hexEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { hexEl.blur(); } });
 
     const wheel = ledPopup.wheel;
     const pick = (e) => {
@@ -2706,9 +2754,9 @@
     const brEl = el.querySelector('[data-lp-bright]');
     if (brEl && String(brEl.value) !== String(Math.round(item.bright))) brEl.value = Math.round(item.bright);
     const valEl = el.querySelector('[data-lp-val]');
-    if (valEl) valEl.textContent = Math.round(item.bright) + '%';
+    if (valEl && document.activeElement !== valEl && valEl.value !== String(Math.round(item.bright))) valEl.value = String(Math.round(item.bright));
     const hexEl = el.querySelector('[data-lp-hex]');
-    if (hexEl) hexEl.textContent = item.color.toUpperCase();
+    if (hexEl && document.activeElement !== hexEl && hexEl.value.toUpperCase() !== item.color.toUpperCase()) hexEl.value = item.color.toUpperCase();
     const sw = el.querySelector('[data-lp-swatch]');
     if (sw) sw.style.background = item.color;
     const note = el.querySelector('[data-lp-note]');
@@ -3190,6 +3238,153 @@
     return !hw.busy;
   }
 
+  // ============================================================
+  // 11.6 设备端常驻守护（浏览器关闭后继续跑灯效）
+  //   - 守护脚本常驻设备，插件页面打开时用心跳暂停守护，由插件实时下发；
+  //   - 浏览器关闭 / 进程被杀后心跳停止，守护自动接管并循环播放预生成帧；
+  //   - 灯效帧由插件用 computeAwDims 生成并写入 /data/local/tmp/v50led_frames.sh；
+  //   - 温控灯效使用 MODE=temp，由守护脚本直接读设备热区实时换色；
+  //   - 开机自启写入 /sdcard/ufi_tools_boot.sh；接管前原始寄存器保存到 v50led_orig.txt
+  // ============================================================
+  function installDaemonCommand() {
+    return "D=/data/local/tmp; echo '" + DAEMON_B64 + "' | base64 -d > $D/v50led_daemon.sh; chmod 755 $D/v50led_daemon.sh; " +
+      "grep -q 'v50led_daemon.sh' /sdcard/ufi_tools_boot.sh 2>/dev/null || echo 'sh /data/local/tmp/v50led_daemon.sh >/dev/null 2>&1 &' >> /sdcard/ufi_tools_boot.sh 2>/dev/null; " +
+      "if ! ps -ef | grep '[v]50led_daemon.sh' >/dev/null 2>&1; then nohup sh $D/v50led_daemon.sh >/dev/null 2>&1 & fi; " +
+      "echo V50DAEMON_OK";
+  }
+
+  async function ensureDaemon() {
+    if (hw.daemonReady) return true;
+    if (!hw.acquired || hw.mode !== 'i2c') return false;
+    const res = await callRootShell(installDaemonCommand(), 12000);
+    if (!res.ok || !/V50DAEMON_OK/.test(res.content || '')) {
+      hw.daemonReady = false;
+      return false;
+    }
+    hw.daemonReady = true;
+    hw.daemonFramesSig = '';
+    hw.lastHeartbeatAt = 0;
+    await daemonHeartbeat(true);
+    return true;
+  }
+
+  async function daemonHeartbeat(force) {
+    if (!hw.daemonReady || !hw.acquired || !cfg.hwLed) return;
+    const now = Date.now();
+    if (!force && now - hw.lastHeartbeatAt < 1200) return;
+    hw.lastHeartbeatAt = now;
+    try {
+      await callRootShell('echo 1 > /data/local/tmp/v50led_enabled; date +%s > /data/local/tmp/v50led_heartbeat', 3000);
+    } catch (e) {}
+  }
+
+  function disableDaemon() {
+    if (!hw.daemonReady) return;
+    try {
+      sendRootShellKeepalive('echo 0 > /data/local/tmp/v50led_enabled; rm -f /data/local/tmp/v50led_heartbeat');
+    } catch (e) {}
+  }
+
+  function parseOrigText(txt) {
+    const s = String(txt || '');
+    const m0 = /MODE0=(\d+)/.exec(s);
+    const m1 = /MODE1=(\d+)/.exec(s);
+    const dm = /DIMS=([0-9,]+)/.exec(s);
+    if (!m0 || !m1 || !dm) return null;
+    const dims = dm[1].split(',').map(Number);
+    if (dims.length !== AW_DIM_COUNT || dims.some((v) => !Number.isFinite(v))) return null;
+    return { mode0: Number(m0[1]), mode1: Number(m1[1]), dims };
+  }
+
+  async function ensureOrigFile(current) {
+    if (!hw.daemonReady || !current) return current;
+    const text = 'MODE0=' + current.mode0 + '\nMODE1=' + current.mode1 + '\nDIMS=' + current.dims.join(',');
+    const b64 = btoa(text);
+    const cmd = "D=/data/local/tmp; if [ ! -s $D/v50led_orig.txt ]; then echo '" + b64 + "' | base64 -d > $D/v50led_orig.txt; fi; cat $D/v50led_orig.txt";
+    const res = await callRootShell(cmd, 4000);
+    const parsed = res.ok ? parseOrigText(res.content) : null;
+    return parsed || current;
+  }
+
+  function dimsForSolidColor(hex) {
+    const c = hexToRgb(hex);
+    const leds = [];
+    for (let i = 0; i < LED_COUNT; i++) {
+      leds.push({ c, a: (i === 4 && cfg.maskL5 && l5NeedsMask(c)) ? 0 : 1 });
+    }
+    return computeAwDims(leds);
+  }
+
+  function daemonFramesScript() {
+    const zero = new Array(AW_DIM_COUNT).fill(0);
+    const line = (d) => d.map((v) => clamp(Math.round(Number(v) || 0), 0, 255)).join(' ');
+    const single = (dims, sleep) => 'MODE=loop\nCOUNT=1\nSLEEP=' + (sleep || 0.5) + '\nF0="' + line(dims) + '"\n';
+    if (!cfg.ledOn) return single(zero, 0.5);
+    if (cfg.content === 'effect') {
+      if (cfg.effect === 'off') return single(zero, 0.5);
+      if (cfg.effect === 'temp') {
+        if (!cfg.tempControl) return single(dimsForSolidColor(cfg.color), 0.5);
+        return 'MODE=temp\n' +
+          'TEMP_LOW=' + cfg.tempLow + '\n' +
+          'TEMP_HIGH=' + cfg.tempHigh + '\n' +
+          'TEMP_BLINK=' + (cfg.tempBlink ? 1 : 0) + '\n' +
+          'TEMP_BLINK_MS=' + Math.max(100, Math.round(cfg.tempBlinkSec * 1000)) + '\n' +
+          'LOW="' + line(dimsForSolidColor(cfg.tempColorLow)) + '"\n' +
+          'MID="' + line(dimsForSolidColor(cfg.tempColorMid)) + '"\n' +
+          'HIGH="' + line(dimsForSolidColor(cfg.tempColorHigh)) + '"\n';
+      }
+      if (cfg.effect === 'solid' || cfg.effect === 'manual') {
+        return single(computeAwDims(computeLeds(0)), 0.5);
+      }
+      const sp = clamp(Number(cfg.speed) || 1, 0.05, 6);
+      const n = LED_COUNT;
+      let T = 1, count = 16;
+      if (cfg.effect === 'breath') { T = (Math.PI * 2) / (2.4 * sp); count = 20; }
+      else if (cfg.effect === 'blink') { T = 1 / (1.6 * sp); count = 12; }
+      else if (cfg.effect === 'marquee') { const block = Math.max(2, Math.round(n / 3)); T = (n + block) / (7 * sp); count = n + block; }
+      else if (cfg.effect === 'flow') { const tail = Math.max(3, Math.round(n / 2)); T = (n + tail + 2) / (6.5 * sp); count = 24; }
+      else if (cfg.effect === 'rainbow') { T = 1 / (0.14 * sp); count = 20; }
+      else if (cfg.effect === 'police') { T = 2 / (4 * sp); count = 8; }
+      else if (cfg.effect === 'meteor') { const tail = Math.max(3, Math.round(n / 2)); T = (n + tail + 8) / (4.6 * sp); count = 24; }
+      let out = 'MODE=loop\nCOUNT=' + count + '\nSLEEP=0.08\n';
+      for (let k = 0; k < count; k++) {
+        const t = (k * T) / count;
+        out += 'F' + k + '="' + line(computeAwDims(computeLeds(t))) + '"\n';
+      }
+      return out;
+    }
+    if (cfg.content === 'clock') {
+      const old = runtime.clockRatio;
+      let out = 'MODE=clock\nCOUNT=60\nSLEEP=0.2\n';
+      for (let sec = 0; sec < 60; sec++) {
+        runtime.clockRatio = (sec + 0.5) / 60;
+        out += 'F' + sec + '="' + line(computeAwDims(computeLeds(0))) + '"\n';
+      }
+      runtime.clockRatio = old;
+      return out;
+    }
+    // 网速 / 信号 / 温度进度条：由页面每秒刷新当前帧；浏览器关闭后保持最后一帧
+    return single(computeAwDims(computeLeds(nowSec())), 0.5);
+  }
+
+  async function syncDaemonFrames(force) {
+    if (!hw.daemonReady || !hw.acquired || !cfg.hwLed || hw.mode !== 'i2c') return;
+    if (hw.daemonBusy) return;
+    let script = '';
+    try { script = daemonFramesScript(); } catch (e) { return; }
+    if (!force && script === hw.daemonFramesSig) return;
+    hw.daemonBusy = true;
+    try {
+      const b64 = btoa(script);
+      const cmd = "echo '" + b64 + "' | base64 -d > /data/local/tmp/v50led_frames.tmp && mv /data/local/tmp/v50led_frames.tmp /data/local/tmp/v50led_frames.sh";
+      const res = await callRootShell(cmd, 6000);
+      if (res.ok) hw.daemonFramesSig = script;
+    } catch (e) {
+    } finally {
+      hw.daemonBusy = false;
+    }
+  }
+
   async function acquireHwLed(silent) {
     if (hw.busy && !await waitHwIdle(2000)) return false;
     stopHwCalibration(true);
@@ -3241,6 +3436,15 @@
       hw.error = '';
       hw.busy = false; // 先释放忙碌标志，确保首帧下发不被跳过
       updateHwLedUI();
+      if (wantI2c) {
+        try {
+          if (await ensureDaemon()) {
+            hw.savedI2c = await ensureOrigFile(hw.savedI2c);
+            await syncDaemonFrames(true);
+            await daemonHeartbeat(true);
+          }
+        } catch (e) {}
+      }
       pushHwLed(computeLeds(nowSec()), true);
       if (!silent) toast(wantI2c
         ? '已接管 AW9523B 16 路通道，6 颗 LED 逐颗独立控制'
@@ -3274,6 +3478,10 @@
   function releaseHwLed(silent) {
     if (!hw.acquired && !hw.saved && !hw.savedI2c) return;
     const cmd = buildHwRestoreCommand();
+    disableDaemon();
+    hw.daemonReady = false;
+    hw.daemonFramesSig = '';
+    hw.lastHeartbeatAt = 0;
     hw.acquired = false;
     hw.mode = null;
     hw.saved = null;
@@ -3800,6 +4008,7 @@
       if (extCanvas && extCanvas.isConnected && extCanvas.clientWidth > 2) renderStrip(extCanvas, t);
     }
     if (hw.acquired && cfg.hwLed) pushHwLed(computeLeds(t), false);
+    if (hw.daemonReady && hw.acquired && cfg.hwLed) daemonHeartbeat(false);
     if (!document.hidden && ts - lastLabelAt > 180) {
       lastLabelAt = ts;
       updateLabels();
@@ -3927,7 +4136,7 @@
     window.addEventListener('pagehide', onPageHide);
     window.addEventListener('beforeunload', onPageHide);
 
-    pollTimer = setInterval(() => { syncBeautifierIntegration(); poll(); pollThermal(false); }, 1000);
+    pollTimer = setInterval(() => { syncBeautifierIntegration(); poll(); pollThermal(false); syncDaemonFrames(false); }, 1000);
     bgWatchdogTimer = setInterval(bgWatchdog, 500);
     lastTickAt = Date.now();
     poll();
@@ -4073,6 +4282,7 @@
         i2cAvailable: hw.i2cAvailable,
         acquired: hw.acquired,
         calibrating: hw.calRunning,
+        daemon: hw.daemonReady,
         channels: hw.channels.map((c) => c.name),
         channelMap: normalizeHwChannelMap(cfg.hwChannelMap),
         dimMax: cfg.hwDimMax,
