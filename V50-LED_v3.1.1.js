@@ -2,7 +2,7 @@
 /**
  * V50-LED · UFI-TOOLS 真机 LED 灯效控制台
  * ------------------------------------------------------------------
- * 版本: 3.1.0
+ * 版本: 3.1.1
  * 适配: 中兴 V50 + UFI-TOOLS v4.x（需开启高级功能 / root shell 方可接管真机 LED）
  *
  * 功能:
@@ -43,7 +43,7 @@
   // ============================================================
   // 0. 常量 / 防重复挂载
   // ============================================================
-  const VERSION = '3.1.0';
+  const VERSION = '3.1.1';
   const CONFIG_KEY = 'v50led_config_v1';
   const STYLE_ID = 'v50led-style';
   const WIDGET_ID = 'v50led-widget';
@@ -52,7 +52,7 @@
   const EXT_PANEL_ID = 'v50led-ext-panel';
   const PORTAL_ID = 'v50led-portal';
   // 设备端常驻守护脚本（base64）：浏览器关闭后由它继续驱动真机 LED
-  const DAEMON_B64 = 'IyEvc3lzdGVtL2Jpbi9zaApEPS9kYXRhL2xvY2FsL3RtcAplY2hvICQkID4gJEQvdjUwbGVkX2RhZW1vbi5waWQgMj4vZGV2L251bGwKd3JpdGVfZnJhbWUoKSB7CiAgY21kPSIiCiAgaT0xCiAgd2hpbGUgWyAkaSAtbGUgMTYgXTsgZG8KICAgIGV2YWwgIm52PVwkeyRpfSIKICAgIGNtZD0iJGNtZCAkKHByaW50ZiAnMHglMDJ4JyAkbnYpIgogICAgaT0kKChpKzEpKQogIGRvbmUKICAvc3lzdGVtL2Jpbi9pMmNzZXQgLWZ5IDMgMHg1YiAweDIwICRjbWQgaQogIGVjaG8gIiQxICQyICQzICQ0ICQ1ICQ2ICQ3ICQ4ICQ5ICR7MTB9ICR7MTF9ICR7MTJ9ICR7MTN9ICR7MTR9ICR7MTV9ICR7MTZ9IiA+ICREL3Y1MGxlZF9sYXN0LnR4dCAyPi9kZXYvbnVsbAp9Cmxhc3RfZm09IiIKYWN0aXZlPTAKaWR4PTAKdGljaz0wCmN1cl90ZW1wPTAKbmV4dF90cz0wCndoaWxlIHRydWU7IGRvCiAgaWYgWyAhIC1mICREL3Y1MGxlZF9lbmFibGVkIF07IHRoZW4gc2xlZXAgMC4yOyBhY3RpdmU9MDsgY29udGludWU7IGZpCiAgZW49JChjYXQgJEQvdjUwbGVkX2VuYWJsZWQgMj4vZGV2L251bGwpCiAgaWYgWyAiJGVuIiAhPSAiMSIgXTsgdGhlbiBzbGVlcCAwLjI7IGFjdGl2ZT0wOyBjb250aW51ZTsgZmkKICBub3c9JChkYXRlICslcykKICBoYj0kKGNhdCAkRC92NTBsZWRfaGVhcnRiZWF0IDI+L2Rldi9udWxsKQogIGNhc2UgIiRoYiIgaW4gJyd8KlshMC05XSopIGhiPTA7OyBlc2FjCiAgaWYgWyAkKChub3cgLSBoYikpIC1sZSAzIF07IHRoZW4gc2xlZXAgMC4xOyBhY3RpdmU9MDsgY29udGludWU7IGZpCiAgZm09JChzdGF0IC1jICVZICREL3Y1MGxlZF9mcmFtZXMuc2ggMj4vZGV2L251bGwpCiAgY2FzZSAiJGZtIiBpbiAnJ3wqWyEwLTldKikgZm09MDs7IGVzYWMKICBpZiBbICIkYWN0aXZlIiA9ICIwIiBdIHx8IFsgIiRmbSIgIT0gIiRsYXN0X2ZtIiBdOyB0aGVuCiAgICAuICREL3Y1MGxlZF9mcmFtZXMuc2ggMj4vZGV2L251bGwKICAgIGxhc3RfZm09IiRmbSIKICAgIGFjdGl2ZT0xCiAgICBpZHg9MAogICAgdGljaz0wCiAgICBjdXJfdGVtcD0wCiAgICBuZXh0X3RzPTAKICAgIC9zeXN0ZW0vYmluL2kyY3NldCAtZnkgMyAweDViIDB4MTEgMHgwMSBiCiAgICAvc3lzdGVtL2Jpbi9pMmNzZXQgLWZ5IDMgMHg1YiAweDEyIDB4MDAgYgogICAgL3N5c3RlbS9iaW4vaTJjc2V0IC1meSAzIDB4NWIgMHgxMyAweDAwIGIKICBmaQogIGlmIFsgIiRNT0RFIiA9ICJ0ZW1wIiBdOyB0aGVuCiAgICB0aWNrPSQoKHRpY2sgKyAxKSkKICAgIGlmIFsgJCgodGljayAlIDUpKSAtZXEgMSBdOyB0aGVuCiAgICAgIG10PTAKICAgICAgZm9yIHogaW4gL3N5cy9jbGFzcy90aGVybWFsL3RoZXJtYWxfem9uZSovdGVtcDsgZG8KICAgICAgICB0dj0kKGNhdCAiJHoiIDI+L2Rldi9udWxsKQogICAgICAgIGNhc2UgIiR0diIgaW4gJyd8KlshMC05LV0qKSBjb250aW51ZTs7IGVzYWMKICAgICAgICBpZiBbICIkdHYiIC1ndCAiJG10IiBdOyB0aGVuIG10PSR0djsgZmkKICAgICAgZG9uZQogICAgICBjdXJfdGVtcD0kbXQKICAgIGZpCiAgICBpZiBbICIkY3VyX3RlbXAiIC1sZSAkKChURU1QX0xPVyAqIDEwMDApKSBdOyB0aGVuIGZyPSIkTE9XIgogICAgZWxpZiBbICIkY3VyX3RlbXAiIC1sZSAkKChURU1QX0hJR0ggKiAxMDAwKSkgXTsgdGhlbiBmcj0iJE1JRCIKICAgIGVsc2UgZnI9IiRISUdIIjsgZmkKICAgIGlmIFsgIiRURU1QX0JMSU5LIiA9ICIxIiBdICYmIFsgIiR7VEVNUF9CTElOS19NUzotNTAwfSIgLWd0IDAgXTsgdGhlbgogICAgICBoYWxmPSQoKFRFTVBfQkxJTktfTVMgLyAxMDApKQogICAgICBpZiBbICIkaGFsZiIgLWx0IDEgXTsgdGhlbiBoYWxmPTE7IGZpCiAgICAgIGlmIFsgJCgoICh0aWNrIC8gaGFsZikgJSAyICkpIC1lcSAxIF07IHRoZW4gZnI9IjAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAiOyBmaQogICAgZmkKICAgIHdyaXRlX2ZyYW1lICRmcgogICAgc2xlZXAgMC4wOAogIGVsaWYgWyAiJE1PREUiID0gImNsb2NrIiBdOyB0aGVuCiAgICBpZHg9JChkYXRlICslUykKICAgIGlkeD0ke2lkeCMwfQogICAgaWYgWyAteiAiJGlkeCIgXTsgdGhlbiBpZHg9MDsgZmkKICAgIGV2YWwgImZyPVwkRiRpZHgiCiAgICBpZiBbIC1uICIkZnIiIF07IHRoZW4gd3JpdGVfZnJhbWUgJGZyOyBmaQogICAgc2xlZXAgMC4xCiAgZWxzZQogICAgY250PSR7Q09VTlQ6LTF9CiAgICBpZiBbICIkY250IiAtbHQgMSBdOyB0aGVuIGNudD0xOyBmaQogICAgcGVyaW9kPSR7RlJBTUVfTVM6LTEwMH0KICAgIGlmIFsgIiRwZXJpb2QiIC1sdCAyMCBdOyB0aGVuIHBlcmlvZD0yMDsgZmkKICAgIGV2YWwgImZyPVwkRiRpZHgiCiAgICBpZiBbIC1uICIkZnIiIF07IHRoZW4gd3JpdGVfZnJhbWUgJGZyOyBmaQogICAgaWR4PSQoKCAoaWR4ICsgMSkgJSBjbnQgKSkKICAgIHNsZWVwX21zPSQoKHBlcmlvZCAtIDE1KSkKICAgIGlmIFsgIiRzbGVlcF9tcyIgLWx0IDEwIF07IHRoZW4gc2xlZXBfbXM9MTA7IGZpCiAgICBzbGVlcCAiJCgoc2xlZXBfbXMgLyAxMDAwKSkuJChwcmludGYgJyUwM2QnICQoKHNsZWVwX21zICUgMTAwMCkpKSIgCiAgZmkKZG9uZQo=';
+  const DAEMON_B64 = 'IyEvc3lzdGVtL2Jpbi9zaAojIFY1MC1MRUQg6K6+5aSH56uv5bi46am75a6I5oqkIHYzLjEuMQojIOS8mOWMlueCue+8mgojICAgLSDmr4/luKflj6ogZm9yayAyIOasoe+8iGkyY3NldCArIHNsZWVw77yJ77ybZW5hYmxlZCAvIGhlYXJ0YmVhdCAvIGZyYW1lcy52ZXIg5Z2H55SoIHJlYWQg5YaF5bu66K+75Y+W77yM5LiN5YaNIGNhdC9kYXRlL3N0YXQKIyAgIC0g54Gv5pWI5bin55u05o6l5a2YIDB4Tk4g5Y2B5YWt6L+b5Yi277yMd3JpdGVfZnJhbWUg5LiN5YaN6YCQ6LevIHByaW50Zi9ldmFsCiMgICAtIOe7neWvueaIquatouaXtumXtO+8iHVwdGltZSBtc++8ieiKguaLjSArIOaJo+mZpCBzbGVlcCDov5vnqIvlvIDplIDvvIzlubPlnYfluKfpl7TpmpQgPT0gRlJBTUVfTVPvvIzkuI3lho3otorot5HotormhaIKIyAgIC0g5b+D6Lez5oyJ44CM5YaF5a655Y+Y5YyW44CN5Yik5rS777yI5LiN5L6d6LWWIGRhdGXvvInvvIzlhoXlrrnkuLogMCDmiJbotoXov4cgQUxJVkVfTVMg5pyq5Y+Y5YyW5Y2z5o6l566hCiMgICAtIOWQjOW4p+WOu+mHje+8muebruagh+W4p+S4juS4iuS4gOW4p+ebuOWQjOWImeS4jeWGmSBJMkPvvIjluLjkuq4gLyDmuKnmjqfkuI3lj5joibLml7bpm7YgSTJDIOa1gemHj++8iQpEPS9kYXRhL2xvY2FsL3RtcAplY2hvICQkID4gJEQvdjUwbGVkX2RhZW1vbi5waWQgMj4vZGV2L251bGwKSTJDPS9zeXN0ZW0vYmluL2kyY3NldApBTElWRV9NUz0yMDAwCgpub3dfbXMoKSB7CiAgb2lmcz0kSUZTCiAgSUZTPScuICcKICByZWFkIHVwX3MgdXBfYyBfIDwgL3Byb2MvdXB0aW1lIDI+L2Rldi9udWxsCiAgSUZTPSRvaWZzCiAgaWYgWyAteiAiJHVwX3MiIF07IHRoZW4KICAgIE5PVz0kKChOT1cgKyA1MCkpCiAgZWxzZQogICAgTk9XPSQoKHVwX3MgKiAxMDAwICsgdXBfYyAqIDEwKSkKICBmaQp9CgpzZW5kX2ZyYW1lKCkgewogIFsgLXogIiQxIiBdICYmIHJldHVybgogIGNhc2UgIiQxIiBpbiAqMHgqKSA7OyAqKSByZXR1cm47OyBlc2FjCiAgWyAiJDEiID0gIiRsYXN0X2ZyIiBdICYmIHJldHVybgogIGxhc3RfZnI9IiQxIgogICRJMkMgLWZ5IDMgMHg1YiAweDIwICQxIGkKfQoKc2xlZXBfbXMoKSB7CiAgcz0kKCggJDEgLyAxMDAwICkpCiAgbT0kKCggJDEgJSAxMDAwICkpCiAgaWYgWyAiJG0iIC1sdCAxMCBdOyB0aGVuCiAgICBmPSIwMCRtIgogIGVsaWYgWyAiJG0iIC1sdCAxMDAgXTsgdGhlbgogICAgZj0iMCRtIgogIGVsc2UKICAgIGY9IiRtIgogIGZpCiAgc2xlZXAgIiRzLiRmIgp9CgpsYXN0X3Zlcj0iX19pbml0X18iCmFjdGl2ZT0wCmlkeD0wCnRpY2s9MApjdXJfdGVtcD0tMQpsYXN0X2ZyPSIiCm5leHRfZHVlPTAKTk9XPTAKaGJfbGFzdD0iIgpoYl9zZWVuPTAKCndoaWxlIHRydWU7IGRvCiAgbm93X21zCiAgZW49IiIKICByZWFkIGVuIDwgJEQvdjUwbGVkX2VuYWJsZWQgMj4vZGV2L251bGwKICBpZiBbICIkZW4iICE9ICIxIiBdOyB0aGVuCiAgICBzbGVlcCAwLjI1CiAgICBhY3RpdmU9MAogICAgY29udGludWUKICBmaQogIGhiPSIiCiAgcmVhZCBoYiA8ICREL3Y1MGxlZF9oZWFydGJlYXQgMj4vZGV2L251bGwKICBpZiBbIC1uICIkaGIiIF0gJiYgWyAiJGhiIiAhPSAiMCIgXTsgdGhlbgogICAgaWYgWyAiJGhiIiAhPSAiJGhiX2xhc3QiIF07IHRoZW4KICAgICAgaGJfbGFzdD0iJGhiIgogICAgICBoYl9zZWVuPSROT1cKICAgIGZpCiAgICBpZiBbICQoKE5PVyAtIGhiX3NlZW4pKSAtbGUgJEFMSVZFX01TIF07IHRoZW4KICAgICAgc2xlZXAgMC4xNQogICAgICBhY3RpdmU9MAogICAgICBjb250aW51ZQogICAgZmkKICBmaQogIGZ2ZXI9IiIKICByZWFkIGZ2ZXIgPCAkRC92NTBsZWRfZnJhbWVzLnZlciAyPi9kZXYvbnVsbAogIGlmIFsgIiRhY3RpdmUiID0gIjAiIF0gfHwgWyAiJGZ2ZXIiICE9ICIkbGFzdF92ZXIiIF07IHRoZW4KICAgIC4gJEQvdjUwbGVkX2ZyYW1lcy5zaCAyPi9kZXYvbnVsbAogICAgbGFzdF92ZXI9IiRmdmVyIgogICAgYWN0aXZlPTEKICAgIGlkeD0wCiAgICB0aWNrPTAKICAgIGN1cl90ZW1wPS0xCiAgICBsYXN0X2ZyPSIiCiAgICBuZXh0X2R1ZT0kTk9XCiAgICAkSTJDIC1meSAzIDB4NWIgMHgxMSAweDAxIGIKICAgICRJMkMgLWZ5IDMgMHg1YiAweDEyIDB4MDAgYgogICAgJEkyQyAtZnkgMyAweDViIDB4MTMgMHgwMCBiCiAgZmkKICBpZiBbICIkTU9ERSIgPSAidGVtcCIgXTsgdGhlbgogICAgcGVyaW9kPTEwMAogICAgdGljaz0kKCh0aWNrICsgMSkpCiAgICBpZiBbICQoKHRpY2sgJSA1KSkgLWVxIDEgXSB8fCBbICIkY3VyX3RlbXAiIC1sdCAwIF07IHRoZW4KICAgICAgbXQ9MAogICAgICBmb3IgeiBpbiAvc3lzL2NsYXNzL3RoZXJtYWwvdGhlcm1hbF96b25lKi90ZW1wOyBkbwogICAgICAgIHR2PSIiCiAgICAgICAgcmVhZCB0diA8ICIkeiIgMj4vZGV2L251bGwKICAgICAgICBjYXNlICIkdHYiIGluICcnfCpbITAtOS1dKikgY29udGludWU7OyBlc2FjCiAgICAgICAgaWYgWyAiJHR2IiAtZ3QgIiRtdCIgXTsgdGhlbiBtdD0kdHY7IGZpCiAgICAgIGRvbmUKICAgICAgY3VyX3RlbXA9JG10CiAgICBmaQogICAgaWYgWyAiJGN1cl90ZW1wIiAtbGUgJCgoVEVNUF9MT1cgKiAxMDAwKSkgXTsgdGhlbiBmcj0iJExPVyIKICAgIGVsaWYgWyAiJGN1cl90ZW1wIiAtbGUgJCgoVEVNUF9ISUdIICogMTAwMCkpIF07IHRoZW4gZnI9IiRNSUQiCiAgICBlbHNlIGZyPSIkSElHSCI7IGZpCiAgICBpZiBbICIkVEVNUF9CTElOSyIgPSAiMSIgXSAmJiBbICIke1RFTVBfQkxJTktfTVM6LTUwMH0iIC1ndCAwIF07IHRoZW4KICAgICAgaGFsZj0kKChURU1QX0JMSU5LX01TIC8gMTAwKSkKICAgICAgaWYgWyAiJGhhbGYiIC1sdCAxIF07IHRoZW4gaGFsZj0xOyBmaQogICAgICBpZiBbICQoKCAodGljayAvIGhhbGYpICUgMiApKSAtZXEgMSBdOyB0aGVuIGZyPSIweDAwIDB4MDAgMHgwMCAweDAwIDB4MDAgMHgwMCAweDAwIDB4MDAgMHgwMCAweDAwIDB4MDAgMHgwMCAweDAwIDB4MDAgMHgwMCAweDAwIjsgZmkKICAgIGZpCiAgICBzZW5kX2ZyYW1lICIkZnIiCiAgZWxpZiBbICIkTU9ERSIgPSAiY2xvY2siIF07IHRoZW4KICAgIHBlcmlvZD0xMDAKICAgIGlkeD0kKCggKE5PVyAvIDEwMDApICUgNjAgKSkKICAgIGV2YWwgImZyPVwkRiRpZHgiCiAgICBzZW5kX2ZyYW1lICIkZnIiCiAgZWxzZQogICAgY250PSR7Q09VTlQ6LTF9CiAgICBpZiBbICIkY250IiAtbHQgMSBdOyB0aGVuIGNudD0xOyBmaQogICAgcGVyaW9kPSR7RlJBTUVfTVM6LTEwMH0KICAgIGlmIFsgIiRwZXJpb2QiIC1sdCAyMCBdOyB0aGVuIHBlcmlvZD0yMDsgZmkKICAgIGV2YWwgImZyPVwkRiRpZHgiCiAgICBzZW5kX2ZyYW1lICIkZnIiCiAgICBpZHg9JCgoIChpZHggKyAxKSAlIGNudCApKQogIGZpCiAgbmV4dF9kdWU9JCgobmV4dF9kdWUgKyBwZXJpb2QpKQogIG5vd19tcwogIGlmIFsgJCgoTk9XIC0gbmV4dF9kdWUpKSAtZ3QgIiRwZXJpb2QiIF07IHRoZW4gbmV4dF9kdWU9JE5PVzsgZmkKICB3YWl0PSQoKG5leHRfZHVlIC0gTk9XIC0gNikpCiAgaWYgWyAiJHdhaXQiIC1nZSA4IF07IHRoZW4KICAgIHNsZWVwX21zICIkd2FpdCIKICBmaQpkb25lCg==';
   const BEAUTIFIER_TOOLBOX_ID = 'kn-toolbox-buttons';
   const LED_COUNT = 6; // V50 灯珠小板实物为 6 颗 LED
   const DATA_CMDS = 'realtime_rx_thrpt,realtime_tx_thrpt,network_signalbar,rssi,lte_rsrp,Z5g_rsrp,Nr_snr,Lte_snr,network_type,network_provider,ppp_status,cpu_temp,cpu_temp_list';
@@ -3252,9 +3252,13 @@
   // ============================================================
   // 11.6 设备端常驻守护（浏览器关闭后继续跑灯效）
   //   - 守护脚本常驻设备，插件页面打开时用心跳暂停守护，由插件实时下发；
-  //   - 浏览器关闭 / 进程被杀后心跳停止，守护自动接管并循环播放预生成帧；
-  //   - 灯效帧由插件用 computeAwDims 生成并写入 /data/local/tmp/v50led_frames.sh；
+  //   - 浏览器关闭 / 进程被杀后心跳停止（心跳=0 立即接管，内容超过 2s 未变化自动接管），
+  //     守护自动接管并循环播放预生成帧；
+  //   - 灯效帧由插件用 computeAwDims 生成并写入 /data/local/tmp/v50led_frames.sh（0xNN 十六进制），
+  //     同时写版本戳 /data/local/tmp/v50led_frames.ver，守护只读该文件判断是否重载；
   //   - 温控灯效使用 MODE=temp，由守护脚本直接读设备热区实时换色；
+  //   - v3.1.1：守护每帧只 fork 2 次（i2cset + sleep），以 uptime 绝对截止时间节拍 + 扣除 sleep 开销，
+  //     平均帧间隔 == FRAME_MS，关闭浏览器后速度与页面内一致、无卡顿；
   //   - 开机自启写入 /sdcard/ufi_tools_boot.sh；接管前原始寄存器保存到 v50led_orig.txt
   // ============================================================
   function installDaemonCommand() {
@@ -3285,11 +3289,17 @@
   async function daemonHeartbeat(force) {
     if (!hw.daemonReady || !hw.acquired || !cfg.hwLed) return;
     const now = Date.now();
-    if (!force && now - hw.lastHeartbeatAt < 900) return;
+    if (!force && now - hw.lastHeartbeatAt < 500) return;
     hw.lastHeartbeatAt = now;
     try {
       await callRootShell('echo 1 > /data/local/tmp/v50led_enabled; date +%s > /data/local/tmp/v50led_heartbeat', 3000);
     } catch (e) {}
+  }
+
+  // 写入灯效帧脚本 + 版本戳（守护用 read 内建读版本戳判断是否需要重新加载，避免每帧 stat）
+  function daemonFramesWriteCmd(script) {
+    const b64 = btoa(script);
+    return "D=/data/local/tmp; echo '" + b64 + "' | base64 -d > $D/v50led_frames.tmp && mv $D/v50led_frames.tmp $D/v50led_frames.sh && echo '" + Date.now() + "' > $D/v50led_frames.ver";
   }
 
   function handoffToDaemon() {
@@ -3298,8 +3308,7 @@
     try {
       const script = daemonFramesScript();
       if (script && script !== hw.daemonFramesSig) {
-        const b64 = btoa(script);
-        cmds.push("echo '" + b64 + "' | base64 -d > /data/local/tmp/v50led_frames.tmp && mv /data/local/tmp/v50led_frames.tmp /data/local/tmp/v50led_frames.sh");
+        cmds.push(daemonFramesWriteCmd(script));
         hw.daemonFramesSig = script;
       }
     } catch (e) {}
@@ -3347,7 +3356,7 @@
 
   function daemonFramesScript() {
     const zero = new Array(AW_DIM_COUNT).fill(0);
-    const line = (d) => d.map((v) => clamp(Math.round(Number(v) || 0), 0, 255)).join(' ');
+    const line = (d) => d.map((v) => '0x' + clamp(Math.round(Number(v) || 0), 0, 255).toString(16).padStart(2, '0')).join(' ');
     const single = (dims, sleep) => 'MODE=loop\nCOUNT=1\nFRAME_MS=' + Math.round((sleep || 0.5) * 1000) + '\nF0="' + line(dims) + '"\n';
     if (!cfg.ledOn) return single(zero, 0.5);
     if (cfg.content === 'effect') {
@@ -3406,8 +3415,7 @@
     if (!force && script === hw.daemonFramesSig) return;
     hw.daemonBusy = true;
     try {
-      const b64 = btoa(script);
-      const cmd = "echo '" + b64 + "' | base64 -d > /data/local/tmp/v50led_frames.tmp && mv /data/local/tmp/v50led_frames.tmp /data/local/tmp/v50led_frames.sh";
+      const cmd = daemonFramesWriteCmd(script);
       const res = await callRootShell(cmd, 6000);
       if (res.ok) hw.daemonFramesSig = script;
     } catch (e) {
