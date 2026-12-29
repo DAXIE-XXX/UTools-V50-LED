@@ -2,20 +2,31 @@
 /**
  * V50-LED · UFI-TOOLS 真机 LED 灯效控制台
  * ------------------------------------------------------------------
- * 版本: 2.0.0
+ * 版本: 3.0.0
  * 适配: 中兴 V50 + UFI-TOOLS v4.x（需开启高级功能 / root shell 方可接管真机 LED）
  *
  * 功能（对应《功能要求.md》）:
  *   1. 自定义 LED 灯的状态：颜色、亮度、常亮 / 呼吸 / 闪烁 / 跑马灯 / 流水灯 /
  *      彩虹流光 / 警灯 / 流星（按 V50 硬件灯板固定 6 颗 LED 渲染）
- *   2. 自定义 LED 展示内容：实时网速、信号质量、时间进度等数据进度条，
+ *   2. 自定义 LED 展示内容：实时网速、信号质量、时间进度、温度进度等数据进度条，
  *      进度渐变色、未填充底色均可自定义
- *   3. 真机 LED 硬件驱动：经 /api/root_shell 探测并接管
- *      /sys/class/leds/{red,green,blue,aw_led,sc27xx:red,sc27xx:green,sc27xx:blue}，
- *      将 6 颗 LED 的灯效 / 进度条 / 颜色实时下发到设备物理 LED（约 15fps）；
- *      接管前保存、释放时恢复原亮度与 trigger；root shell 不可用时自动降级为虚拟灯带
- *   4. 悬浮灯条（可拖动、记忆位置）+ 控制面板 + 设备物理指示灯开关
- *   5. LED 总开关：悬浮灯条 / 「扩展」面板 / 控制台三处快捷开关灯带（状态持久化）
+ *   3. 真机 LED 逐颗独立驱动（v2.1.1）：经 /api/root_shell 直接访问 AW9523B
+ *      (I2C bus 3, addr 0x5b) 的 16 路独立调光寄存器 0x20–0x2F，
+ *      按真机逐通道实测的通道↔灯珠↔颜色表映射 6 颗 LED（6 白 + 5 红 + 5 蓝），
+ *      跑马灯 / 流水灯 / 进度条逐颗独立亮灭且颜色与实物一致；
+ *      支持自定义通道映射；接管前保存寄存器与 sysfs，释放时恢复；
+ *      同时保留 v2.0.0 的 /sys/class/leds 分组驱动作为兼容回退
+ *   4. 逐颗独立控制（v3.0.0）：点击预览灯带（或悬浮灯带）上的任意一颗 LED，
+ *      弹出 HSV 色盘 + 下方亮度条 + 开关，单独设置该颗灯的颜色 / 亮度 / 开关；
+ *      修改任意一颗自动进入「逐颗自定义」灯效；公开 API V50LED.setLed / setLeds 可编程逐颗控制
+ *   5. 第 5 颗 LED 屏蔽：L5 只有 1 路白色芯片（CH8），目标颜色非白色时自动屏蔽
+ *      （预览与真机 CH8 同步熄灭），避免非白色灯效串色；可在控制台关闭该开关
+ *   6. 温控灯效（v2.3.0）：定时读取设备温度（/api/baseDeviceInfo → 设备接口 →
+ *      root shell 热区），设备温度变化时 LED 颜色随之改变：≤低温阈值显示低温色
+ *      （默认白）、低温~高温之间显示中温色（默认蓝）、>高温阈值显示高温色（默认红），
+ *      可开启闪烁与调节阈值 / 颜色 / 闪烁间隔；新增「温控」灯效与温度进度条
+ *   7. 悬浮灯条（可拖动、记忆位置）+ 控制面板 + 设备物理指示灯开关
+ *   8. LED 总开关：悬浮灯条 / 「扩展」面板 / 控制台三处快捷开关灯带（状态持久化）
  *
  * 双模式兼容:
  *   - 单独安装（仅 UFI-TOOLS）：自动把入口按钮追加到原生「功能列表」，悬浮灯条直接可用
@@ -32,23 +43,29 @@
   // ============================================================
   // 0. 常量 / 防重复挂载
   // ============================================================
-  const VERSION = '2.0.0';
+  const VERSION = '3.0.0';
   const CONFIG_KEY = 'v50led_config_v1';
   const STYLE_ID = 'v50led-style';
   const WIDGET_ID = 'v50led-widget';
   const MODAL_ID = 'v50led-modal';
   const MAIN_BTN_ID = 'v50led_main_btn';
   const EXT_PANEL_ID = 'v50led-ext-panel';
+  const PORTAL_ID = 'v50led-portal';
   const BEAUTIFIER_TOOLBOX_ID = 'kn-toolbox-buttons';
   const LED_COUNT = 6; // V50 灯珠小板实物为 6 颗 LED
-  const DATA_CMDS = 'realtime_rx_thrpt,realtime_tx_thrpt,network_signalbar,rssi,lte_rsrp,Z5g_rsrp,Nr_snr,Lte_snr,network_type,network_provider,ppp_status';
+  const DATA_CMDS = 'realtime_rx_thrpt,realtime_tx_thrpt,network_signalbar,rssi,lte_rsrp,Z5g_rsrp,Nr_snr,Lte_snr,network_type,network_provider,ppp_status,cpu_temp,cpu_temp_list';
   const TAU = Math.PI * 2;
+
+  // 灯效时间基准：与 requestAnimationFrame 时间戳同源（performance.now），前后台切换不跳变
+  function nowSec() {
+    return ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) / 1000;
+  }
 
   // 热重载：清理旧实例
   if (window.V50LED && typeof window.V50LED.destroy === 'function') {
     try { window.V50LED.destroy(); } catch (e) {}
   }
-  [WIDGET_ID, MODAL_ID, STYLE_ID, MAIN_BTN_ID, EXT_PANEL_ID].forEach((id) => {
+  [WIDGET_ID, MODAL_ID, STYLE_ID, MAIN_BTN_ID, EXT_PANEL_ID, PORTAL_ID].forEach((id) => {
     const old = document.getElementById(id);
     if (old) old.remove();
   });
@@ -67,6 +84,25 @@
     speed: 1,
     ledCount: LED_COUNT,
     content: 'effect',
+    maskL5: true,       // 第 5 颗 LED 只有白色通道（CH8）：目标颜色非白色时自动屏蔽
+    leds: [
+      { on: true, color: '#ffffff', bright: 100 },
+      { on: true, color: '#ffffff', bright: 100 },
+      { on: true, color: '#ffffff', bright: 100 },
+      { on: true, color: '#ffffff', bright: 100 },
+      { on: true, color: '#ffffff', bright: 100 },
+      { on: true, color: '#ffffff', bright: 100 }
+    ],
+    tempControl: true,  // 温控灯效：设备温度变化时 LED 颜色随之改变
+    tempLow: 50,        // 低温阈值（≤ 显示低温色，默认白）
+    tempHigh: 70,       // 高温阈值（> 显示高温色，默认红；中间显示中温色，默认蓝）
+    tempColorLow: '#ffffff',  // 低温色
+    tempColorMid: '#3b82f6',  // 中温色
+    tempColorHigh: '#ef4444', // 高温色
+    tempBlink: true,    // 温控灯闪烁
+    tempBlinkSec: 0.5,  // 闪烁半周期（秒）
+    tempPollSec: 5,     // 温度采样间隔（秒）
+    tempMaxRange: 80,   // 温度进度条满格温度（℃）
     speedSource: 'rx',
     speedMax: 100,
     signalSource: 'auto',
@@ -75,8 +111,28 @@
     trackColor: '#1e293b',
     panelCollapsed: false,
     hwLed: true,
+    hwBackend: 'i2c',   // 'i2c'（AW9523B 逐通道，默认）| 'sysfs'（v2.0.0 兼容）
+    hwDimMax: 220,      // AW9523B DIM 上限（0-255）
+    hwMapVersion: 4,    // 映射版本：4 = L5 仅白色通道（CH8），非白色时屏蔽
+    hwChannelMap: [[0, 1, 2], [3, 12, 13], [4, 14, 15], [5, 6, 7], [8], [9, 10, 11]],
     widget: { x: null, y: null, size: 'md', showLabel: true, opacity: 1 }
   };
+
+  // AW9523B 常量（I2C bus 3, 0x5b, 16 路 DIM 寄存器 0x20–0x2F）
+  const AW_I2C_BUS = 3;
+  const AW_I2C_ADDR = '0x5b';
+  const AW_REG_CHIPID = '0x10';
+  const AW_REG_MODE0 = '0x12';
+  const AW_REG_MODE1 = '0x13';
+  const AW_DIM_FIRST = 0x20;
+  const AW_DIM_COUNT = 16;
+  // 真机逐通道点灯实测颜色（2026-12-29）：白 6 路、红 5 路、蓝 5 路，无绿色芯片
+  // 白: 0,3,5,8,9,14   红: 2,4,7,11,13   蓝: 1,6,10,12,15
+  const AW_CH_COLOR = ['w', 'b', 'r', 'w', 'r', 'w', 'b', 'r', 'w', 'w', 'b', 'r', 'b', 'r', 'w', 'b'];
+  // 6 颗灯珠从左到右的真实通道分组（每组按通道号升序）
+  // 真机实测映射（v3.0.0 修正）：L5 只有白色通道 CH8，非白色时屏蔽；L6 白=9 蓝=10 红=11
+  const HW_MAP_REAL = [[0, 1, 2], [3, 12, 13], [4, 14, 15], [5, 6, 7], [8], [9, 10, 11]];
+  const HW_MAP_SINGLE = [[0], [3], [14], [5], [8], [9]];
 
   const EFFECTS = [
     { id: 'solid', name: '常亮', desc: '全部灯珠常亮' },
@@ -87,6 +143,8 @@
     { id: 'rainbow', name: '彩虹流光', desc: '七彩渐变流动' },
     { id: 'police', name: '警灯', desc: '左右双色交替爆闪' },
     { id: 'meteor', name: '流星', desc: '流星拖尾加星点闪烁' },
+    { id: 'manual', name: '逐颗自定义', desc: '6 颗灯珠各自独立颜色 / 亮度 / 开关' },
+    { id: 'temp', name: '温控', desc: '随设备温度变色：白 / 蓝 / 红（可调）' },
     { id: 'off', name: '关闭', desc: '灯带熄灭' }
   ];
 
@@ -94,7 +152,8 @@
     { id: 'effect', name: '纯灯效', desc: '按所选灯效模式显示' },
     { id: 'speed', name: '网速进度条', desc: '实时下行 / 上行速率' },
     { id: 'signal', name: '信号质量', desc: 'RSRP / SINR / 信号格' },
-    { id: 'clock', name: '时间进度', desc: '一分钟走完一格' }
+    { id: 'clock', name: '时间进度', desc: '一分钟走完一格' },
+    { id: 'temp', name: '温度进度条', desc: '设备 CPU 温度（与温控联动）' }
   ];
 
   const COLOR_PRESETS = ['#22d3ee', '#3b82f6', '#8b5cf6', '#ec4899', '#ef4444', '#f97316', '#f59e0b', '#22c55e', '#f8fafc'];
@@ -114,6 +173,67 @@
   };
   const deepClone = (obj) => JSON.parse(JSON.stringify(obj));
   const safeHex = (v, fallback) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v).toLowerCase() : fallback);
+
+  // 逐颗 LED 配置归一化（固定 6 颗）
+  function normalizeLeds(list) {
+    const out = [];
+    for (let i = 0; i < LED_COUNT; i++) {
+      const raw = (Array.isArray(list) && list[i] && typeof list[i] === 'object') ? list[i] : {};
+      out.push({
+        on: raw.on !== false,
+        color: safeHex(raw.color, DEFAULTS.leds[i].color),
+        bright: clamp(Number(raw.bright), 0, 100) || (raw.bright === 0 ? 0 : 100)
+      });
+    }
+    return out;
+  }
+
+  // 判断颜色是否接近白色
+  function isNearWhite(c) {
+    const arr = Array.isArray(c) ? c : hexToRgb(c);
+    const r = Number(arr[0]) || 0, g = Number(arr[1]) || 0, b = Number(arr[2]) || 0;
+    const mn = Math.min(r, g, b), mx = Math.max(r, g, b);
+    return mn >= 170 && (mx - mn) <= 70;
+  }
+
+  // 第 5 颗 LED 只有白色通道（CH8）：目标颜色非白色时屏蔽 L5，避免串色
+  function l5NeedsMask(c) {
+    return !isNearWhite(c);
+  }
+
+  // 温度值归一化：兼容 ℃（45）与毫摄氏度（45000）
+  function normalizeTemp(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return null;
+    let t = n;
+    if (Math.abs(t) > 150) t = t / 1000;
+    if (!Number.isFinite(t) || t < -40 || t > 150) return null;
+    return Math.round(t * 10) / 10;
+  }
+
+  // 解析 cpu_temp_list（字符串 JSON 或数组）与 cpu_temp，返回 { temp, zones }
+  function parseThermalPayload(obj) {
+    if (!obj || typeof obj !== 'object') return null;
+    let zones = [];
+    let rawList = obj.cpu_temp_list;
+    if (typeof rawList === 'string') {
+      try { rawList = JSON.parse(rawList); } catch (e) { rawList = null; }
+    }
+    if (Array.isArray(rawList)) {
+      rawList.forEach((z) => {
+        if (!z || typeof z !== 'object') return;
+        const t = normalizeTemp(z.temp);
+        if (t !== null) zones.push({ type: String(z.type || 'sensor'), temp: t });
+      });
+    }
+    let temp = normalizeTemp(obj.cpu_temp);
+    if (zones.length) {
+      const zMax = Math.max.apply(null, zones.map((z) => z.temp));
+      if (temp === null || zMax > temp) temp = zMax;
+    }
+    if (temp === null) return null;
+    return { temp, zones };
+  }
 
   function hexToRgb(hex) {
     const h = safeHex(hex, '#22d3ee');
@@ -185,6 +305,11 @@
             if (saved.widget[k] !== undefined) base.widget[k] = saved.widget[k];
           });
         }
+        // 旧版本映射（设备树推测 / L5 共用红）统一迁移到 L5 仅白色 CH8 映射
+        if (Number(saved.hwMapVersion || 1) < 4) {
+          base.hwMapVersion = 4;
+          base.hwChannelMap = deepClone(DEFAULTS.hwChannelMap);
+        }
       }
     } catch (e) {}
     return base;
@@ -196,6 +321,22 @@
   // 兼容旧配置：补齐 LED 开关状态 / 最近点亮灯效
   cfg.ledOn = cfg.ledOn !== false;
   if (!EFFECTS.some((e) => e.id === cfg.lastEffect && e.id !== 'off')) cfg.lastEffect = 'flow';
+  cfg.hwBackend = cfg.hwBackend === 'sysfs' ? 'sysfs' : 'i2c';
+  cfg.hwDimMax = clamp(Number(cfg.hwDimMax) || DEFAULTS.hwDimMax, 16, 255);
+  cfg.hwChannelMap = normalizeHwChannelMap(cfg.hwChannelMap);
+  // v2.2.0+：逐颗控制 / L5 非白色屏蔽 / 温控灯效参数归一化
+  cfg.leds = normalizeLeds(cfg.leds);
+  cfg.maskL5 = cfg.maskL5 !== false;
+  cfg.tempControl = cfg.tempControl !== false;
+  cfg.tempLow = clamp(Number(cfg.tempLow) || DEFAULTS.tempLow, 20, 90);
+  cfg.tempHigh = clamp(Number(cfg.tempHigh) || DEFAULTS.tempHigh, cfg.tempLow + 1, 110);
+  cfg.tempColorLow = safeHex(cfg.tempColorLow, DEFAULTS.tempColorLow);
+  cfg.tempColorMid = safeHex(cfg.tempColorMid, DEFAULTS.tempColorMid);
+  cfg.tempColorHigh = safeHex(cfg.tempColorHigh, DEFAULTS.tempColorHigh);
+  cfg.tempBlink = cfg.tempBlink !== false;
+  cfg.tempBlinkSec = clamp(Number(cfg.tempBlinkSec) || DEFAULTS.tempBlinkSec, 0.15, 3);
+  cfg.tempPollSec = clamp(Number(cfg.tempPollSec) || DEFAULTS.tempPollSec, 2, 60);
+  cfg.tempMaxRange = clamp(Number(cfg.tempMaxRange) || DEFAULTS.tempMaxRange, 40, 120);
   if (cfg.effect === 'off') cfg.ledOn = false;
   else if (EFFECTS.some((e) => e.id === cfg.effect)) cfg.lastEffect = cfg.effect;
   let saveTimer = 0;
@@ -222,6 +363,9 @@
     speedLabel: '',
     signalLabel: '',
     clockLabel: '',
+    temp: null,
+    tempRatio: 0,
+    thermalLevel: 'unknown',
     label: ''
   };
   const smooth = { rx: 0, tx: 0, init: false };
@@ -230,18 +374,39 @@
 
   const indicatorState = { supported: null, on: null, busy: false };
 
-  // 真机 LED 硬件通道状态（由 /api/root_shell 驱动 /sys/class/leds）
+  // 温控状态（v2.3.0：温度驱动灯色，不是过温保护）
+  const thermal = {
+    temp: null,          // 当前温度（℃）
+    zones: [],           // 各传感器 [{ type, temp }]
+    level: 'unknown',    // 'unknown' | 'low' | 'mid' | 'high'
+    source: '',
+    error: '',
+    busy: false,
+    lastAt: 0,
+    lastTryAt: 0
+  };
+
+  // 真机 LED 硬件通道状态（/api/root_shell → AW9523B I2C / sysfs 回退）
   const hw = {
     backend: null,        // 'root' | 'user' | null
+    mode: null,           // 'i2c' | 'sysfs'（当前生效的驱动模式）
     probed: false,
+    i2cAvailable: false,
+    i2cRegs: {},          // 探测到的 AW9523B 寄存器快照
     acquired: false,
     busy: false,
-    channels: [],         // [{ name, path, max, brightness, trigger, color }]
-    saved: null,          // 接管前的原始状态，用于释放时恢复
+    channels: [],         // sysfs 通道 [{ name, path, max, brightness, trigger, color }]
+    saved: null,          // sysfs 原始状态，用于释放时恢复
+    savedI2c: null,       // AW9523B 寄存器原值，用于释放时恢复
+    lastDims: new Array(AW_DIM_COUNT).fill(0), // 上一次下发的 16 路 DIM，用于差量下发
     lastCmd: '',
     lastSentAt: 0,
     failCount: 0,
     error: '',
+    calRunning: false,
+    calPrevLedOn: true,
+    calStep: -1,
+    calTimer: 0,
     fps: 0
   };
 
@@ -252,7 +417,10 @@
   // UTools-Beautifier（Web重构）「扩展」分组内面板引用
   let panelEl = null, extCanvas = null, extStatusEl = null, extWidgetBtn = null, extToggleBtn = null, extPowerBtn = null, extPowerLabel = null;
 
-  let rafId = 0, pollTimer = 0, lastFrame = 0, lastLabelAt = 0;
+  let rafId = 0, pollTimer = 0, bgWatchdogTimer = 0, lastFrame = 0, lastLabelAt = 0;
+  let lastTickAt = 0; // 最近一次 rAF 驱动的时刻（用于探测 rAF 停摆）
+  // 后台保活：页面隐藏 / 窗口被遮挡时 rAF 停摆，用 Worker 节拍器继续驱动灯效与数据轮询
+  const bg = { started: false, worker: null, workerUrl: '', lastBeat: 0, lastPoll: 0, fallbackTimer: 0 };
   let dragState = null;
   let modalOpen = false;
 
@@ -300,7 +468,8 @@
 
   async function poll(force) {
     if (pollBusy) return;
-    if (!isWidgetVisible() && !modalOpen) return;
+    // 灯条隐藏 / 控制台关闭时，只要 LED 还在显示数据类内容（含后台运行）就继续拉数据
+    if (!isWidgetVisible() && !modalOpen && !(cfg.ledOn && needsData())) return;
     // LED 总开关关闭时无需拉取设备数据（手动刷新 / 重新点亮时 force 放行）
     if (!cfg.ledOn && !force) return;
     pollBusy = true;
@@ -321,6 +490,164 @@
       }
     } finally {
       pollBusy = false;
+    }
+  }
+
+  // ============================================================
+  // 5.5 温控：设备温度读取 + 阈值分档（温度改变 → 灯色改变）
+  //   ≤ tempLow 低温色（默认白）；tempLow~tempHigh 中温色（默认蓝）；
+  //   > tempHigh 高温色（默认红）；可开启闪烁（参考 V50 温控指示灯）
+  // ============================================================
+  const TEMP_LEVEL_NAMES = { low: '低温', mid: '中温', high: '高温', unknown: '未知' };
+
+  function thermalColor(level) {
+    const lv = level || thermal.level;
+    if (lv === 'low') return cfg.tempColorLow;
+    if (lv === 'mid') return cfg.tempColorMid;
+    if (lv === 'high') return cfg.tempColorHigh;
+    return cfg.tempColorLow;
+  }
+
+  function thermalLabel() {
+    const t = thermal.temp;
+    if (t === null || t === undefined) return '温度未知';
+    let txt = t.toFixed(1) + '℃ · ' + (TEMP_LEVEL_NAMES[thermal.level] || '未知');
+    if (!cfg.tempControl) txt += '（温控灯效已关）';
+    return txt;
+  }
+
+  function evalThermal() {
+    const t = thermal.temp;
+    if (t === null || t === undefined) { thermal.level = 'unknown'; return; }
+    const low = cfg.tempLow;
+    const high = Math.max(cfg.tempLow + 1, cfg.tempHigh);
+    if (t <= low) thermal.level = 'low';
+    else if (t <= high) thermal.level = 'mid';
+    else thermal.level = 'high';
+  }
+
+  function applyThermalData(payload, source) {
+    if (!payload || payload.temp === null || payload.temp === undefined) return false;
+    thermal.temp = payload.temp;
+    thermal.zones = Array.isArray(payload.zones) ? payload.zones : [];
+    thermal.source = source || '';
+    thermal.error = '';
+    thermal.lastAt = Date.now();
+    evalThermal();
+    updateThermalUI();
+    return true;
+  }
+
+  async function readThermalFromBaseInfo() {
+    try {
+      // 本地 file:// 预览页没有 /api，直接走 getData 兜底，避免无意义的网络报错
+      if (typeof location !== 'undefined' && location.protocol === 'file:') return null;
+      const base = (typeof KANO_baseURL !== 'undefined' && KANO_baseURL) ? KANO_baseURL : '/api';
+      const headers = (typeof common_headers !== 'undefined' && common_headers) ? Object.assign({}, common_headers) : {};
+      const res = await fetch(base + '/baseDeviceInfo?_=' + Date.now(), { headers });
+      if (!res || !res.ok) return null;
+      const json = await res.json();
+      return parseThermalPayload(json);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function readThermalFromGetData() {
+    try {
+      if (typeof getData !== 'function') return null;
+      const params = new URLSearchParams();
+      params.append('cmd', 'cpu_temp,cpu_temp_list');
+      const res = await getData(params);
+      return parseThermalPayload(res);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function readThermalFromRootShell() {
+    if (hw.backend !== 'root') return null;
+    try {
+      const res = await callRootShell(
+        'for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type 2>/dev/null)|$(cat $z/temp 2>/dev/null)"; done',
+        4000
+      );
+      if (!res.ok) return null;
+      const zones = [];
+      String(res.content || '').split(/\r?\n/).forEach((line) => {
+        const p = line.trim().split('|');
+        if (p.length < 2) return;
+        const t = normalizeTemp(p[1]);
+        if (t !== null) zones.push({ type: p[0] || 'thermal', temp: t });
+      });
+      if (!zones.length) return null;
+      return { temp: Math.max.apply(null, zones.map((z) => z.temp)), zones };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function pollThermal(force) {
+    if (thermal.busy) return;
+    const gap = Math.max(2, Number(cfg.tempPollSec) || 5) * 1000;
+    const now = Date.now();
+    if (!force && now - thermal.lastTryAt < gap) return;
+    thermal.busy = true;
+    thermal.lastTryAt = now;
+    try {
+      let payload = await readThermalFromBaseInfo();
+      let source = '/api/baseDeviceInfo';
+      if (!payload) {
+        payload = await readThermalFromGetData();
+        source = '设备接口';
+      }
+      if (!payload && rawData) {
+        payload = parseThermalPayload(rawData);
+        source = '状态数据';
+      }
+      if (!payload) {
+        payload = await readThermalFromRootShell();
+        source = 'root shell 热区';
+      }
+      if (payload) {
+        applyThermalData(payload, source);
+      } else {
+        thermal.error = '未获取到设备温度（请确认 UFI-TOOLS 已登录或高级功能 root shell 可用）';
+        if (thermal.temp === null) evalThermal();
+        updateThermalUI();
+      }
+    } finally {
+      thermal.busy = false;
+    }
+  }
+
+  function updateThermalUI() {
+    const badge = document.getElementById('v50led-temp-badge');
+    const desc = document.getElementById('v50led-temp-desc');
+    const zonesEl = document.getElementById('v50led-temp-zones');
+    if (badge) {
+      badge.textContent = thermal.temp === null ? '--℃' : thermal.temp.toFixed(1) + '℃';
+      badge.classList.toggle('is-on', thermal.level === 'low');
+      badge.classList.toggle('is-warn', thermal.level === 'mid');
+      badge.classList.toggle('is-danger', thermal.level === 'high');
+    }
+    if (desc) {
+      if (thermal.temp === null) {
+        desc.textContent = thermal.error || '等待温度数据…';
+        desc.classList.toggle('is-error', !!thermal.error);
+      } else {
+        const lv = TEMP_LEVEL_NAMES[thermal.level] || '未知';
+        let txt = thermalLabel() + ' · ' + lv + '灯色 ' + thermalColor().toUpperCase();
+        if (thermal.source) txt += ' · 来源 ' + thermal.source;
+        if (thermal.lastAt) txt += ' · ' + pad2(new Date(thermal.lastAt).getHours()) + ':' + pad2(new Date(thermal.lastAt).getMinutes()) + ':' + pad2(new Date(thermal.lastAt).getSeconds());
+        desc.textContent = txt;
+        desc.classList.toggle('is-error', false);
+      }
+    }
+    if (zonesEl) {
+      zonesEl.textContent = thermal.zones.length
+        ? '传感器：' + thermal.zones.map((z) => z.type + ' ' + z.temp.toFixed(1) + '℃').join(' · ')
+        : '';
     }
   }
 
@@ -377,9 +704,20 @@
     runtime.signalRatio = sig.ratio;
     runtime.signalLabel = sig.label;
 
-    if (cfg.content === 'effect') runtime.label = effectName(cfg.effect) + ' · ' + LED_COUNT + ' 灯珠';
-    else if (cfg.content === 'speed') runtime.label = runtime.available ? runtime.speedLabel : '等待设备数据…';
+    evalThermal();
+    runtime.temp = thermal.temp;
+    runtime.thermalLevel = thermal.level;
+    runtime.tempRatio = thermal.temp === null ? 0 : clamp((thermal.temp - 30) / Math.max(1, (Number(cfg.tempMaxRange) || 80) - 30), 0, 1);
+
+    if (cfg.content === 'effect') {
+      if (cfg.effect === 'temp') {
+        runtime.label = thermal.temp === null ? '温控 · 等待温度…' : ('温控 · ' + thermal.temp.toFixed(1) + '℃ · ' + (TEMP_LEVEL_NAMES[thermal.level] || ''));
+      } else {
+        runtime.label = effectName(cfg.effect) + ' · ' + LED_COUNT + ' 灯珠';
+      }
+    } else if (cfg.content === 'speed') runtime.label = runtime.available ? runtime.speedLabel : '等待设备数据…';
     else if (cfg.content === 'signal') runtime.label = runtime.available ? runtime.signalLabel : '等待设备数据…';
+    else if (cfg.content === 'temp') runtime.label = thermal.temp === null ? '等待温度数据…' : ('温度 ' + thermal.temp.toFixed(1) + '℃');
     else runtime.label = runtime.clockLabel;
     if (!cfg.ledOn) runtime.label = 'LED 已关闭';
     return runtime;
@@ -391,7 +729,7 @@
   // ============================================================
   // 6. 灯效计算引擎
   // ============================================================
-  function computeLeds(t) {
+  function computeLedsBase(t) {
     const n = LED_COUNT;
     const out = new Array(n);
     const c1 = hexToRgb(cfg.color);
@@ -409,6 +747,33 @@
       const mode = cfg.effect;
       if (mode === 'off') {
         for (let i = 0; i < n; i++) out[i] = { c: c1, a: 0 };
+        return out;
+      }
+      if (mode === 'manual') {
+        // 逐颗自定义：6 颗灯珠各自独立颜色 / 亮度 / 开关
+        const list = Array.isArray(cfg.leds) ? cfg.leds : DEFAULTS.leds;
+        for (let i = 0; i < n; i++) {
+          const item = list[i] || DEFAULTS.leds[i];
+          const c = hexToRgb(item.color || '#ffffff');
+          const a = item.on === false ? 0 : clamp(Number(item.bright) / 100, 0, 1);
+          out[i] = { c, a };
+        }
+        return out;
+      }
+      if (mode === 'temp') {
+        // 温控灯效：设备温度改变 → 灯色随之改变（默认白 / 蓝 / 红），可闪烁
+        if (!cfg.tempControl) {
+          for (let i = 0; i < n; i++) out[i] = { c: c1, a: 1 };
+          return out;
+        }
+        const tc = hexToRgb(thermalColor());
+        if (thermal.temp === null || thermal.temp === undefined) {
+          for (let i = 0; i < n; i++) out[i] = { c: tc, a: 0.25 };
+          return out;
+        }
+        const interval = Math.max(0.15, Number(cfg.tempBlinkSec) || 0.5);
+        const on = !cfg.tempBlink || ((t / interval) % 2) < 1;
+        for (let i = 0; i < n; i++) out[i] = { c: tc, a: on ? 1 : 0.02 };
         return out;
       }
       if (mode === 'solid') {
@@ -500,24 +865,37 @@
     if (cfg.content === 'speed') ratio = runtime.speedRatio;
     else if (cfg.content === 'signal') ratio = runtime.signalRatio;
     else if (cfg.content === 'clock') ratio = runtime.clockRatio;
+    else if (cfg.content === 'temp') ratio = runtime.tempRatio;
     ratio = clamp(ratio || 0, 0, 1);
 
     const p1 = hexToRgb(cfg.progressColor);
     const p2 = hexToRgb(cfg.progressColor2);
     const track = hexToRgb(cfg.trackColor);
+    const tempActive = cfg.content === 'temp' && cfg.tempControl && thermal.temp !== null && thermal.temp !== undefined;
+    const tempFill = tempActive ? hexToRgb(thermalColor()) : null;
     const fill = ratio * n;
     const full = Math.floor(fill);
 
     for (let i = 0; i < n; i++) {
       const grad = n > 1 ? i / (n - 1) : 0;
       if (i < full) {
-        out[i] = { c: mixRgb(p1, p2, grad), a: 1 };
+        out[i] = { c: tempFill || mixRgb(p1, p2, grad), a: 1 };
       } else if (i === full && fill - full > 0.06) {
         // 边界灯珠按比例点亮，让进度条更平滑
-        out[i] = { c: mixRgb(p1, p2, grad), a: fill - full };
+        out[i] = { c: tempFill || mixRgb(p1, p2, grad), a: fill - full };
       } else {
         out[i] = { c: track, a: 0.3 };
       }
+    }
+    return out;
+  }
+
+  // 统一后处理：L5 仅白色通道（非白色时屏蔽，预览与真机共用）
+  function computeLeds(t) {
+    const out = computeLedsBase(t);
+    if (!Array.isArray(out)) return out;
+    if (cfg.maskL5 && out[4] && out[4].a > 0 && l5NeedsMask(out[4].c)) {
+      out[4] = { c: out[4].c, a: 0, masked: true };
     }
     return out;
   }
@@ -626,6 +1004,7 @@
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
+      #v50led-portal { display: contents !important; }
       #v50led-widget, #v50led-modal {
         --v50-text: #e7edf6;
         --v50-muted: rgba(226, 234, 246, 0.56);
@@ -950,6 +1329,58 @@
       .v50led-hw-tag.is-on { background: rgba(34, 211, 238, 0.18); color: #67e8f9; }
       .v50led-tip { font-size: 11px; color: rgba(226, 234, 246, 0.42); line-height: 1.6; margin-top: 6px; }
       .v50led-inline-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+      .v50led-hw-map-grid {
+        display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px;
+        margin: 6px 0 8px 94px; padding: 8px 10px; border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.07); background: rgba(255, 255, 255, 0.025);
+      }
+      .v50led-hw-map-item { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--v50-muted); }
+      .v50led-hw-map-item span { flex: 0 0 24px; font-weight: 700; }
+      .v50led-hw-map-item input {
+        width: 100%; min-width: 0; padding: 4px 6px; border-radius: 7px; font-family: inherit; font-size: 11px;
+        border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(15, 23, 42, 0.45); color: #e2e8f0;
+      }
+      .v50led-hw-map-item input:focus { outline: 1px solid #22d3ee; }
+      #v50led-modal.v50led-light .v50led-hw-map-grid { border-color: rgba(15, 23, 42, 0.1); background: rgba(15, 23, 42, 0.03); }
+      #v50led-modal.v50led-light .v50led-hw-map-item input { border-color: rgba(15, 23, 42, 0.14); background: rgba(255, 255, 255, 0.85); color: #0f172a; }
+
+      /* ---------------- v3.0.0 逐颗调色弹窗（HSV 色盘 + 亮度条） ---------------- */
+      .v50led-hw-tag.is-warn { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+      .v50led-hw-tag.is-danger { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+      #v50led-preview-canvas, #v50led-w-canvas { cursor: pointer; }
+      .v50led-led-popup {
+        position: fixed; z-index: 2147483600; width: 224px; padding: 10px 12px 12px;
+        border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.14);
+        background: linear-gradient(180deg, rgba(17, 25, 40, 0.98), rgba(8, 12, 20, 0.99));
+        color: #e7edf6; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+        font-family: inherit; user-select: none;
+        --v50-muted: rgba(226, 234, 246, 0.56);
+      }
+      .v50led-led-popup.is-light {
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(241, 245, 249, 0.99));
+        color: #1e293b; border-color: rgba(15, 23, 42, 0.12);
+        --v50-muted: rgba(51, 65, 85, 0.66);
+      }
+      .v50led-lp-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+      .v50led-lp-title { font-size: 12px; font-weight: 750; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .v50led-lp-ch { font-size: 10px; font-weight: 500; color: var(--v50-muted); margin-left: 4px; }
+      .v50led-lp-close {
+        width: 24px; height: 24px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.05); color: inherit; cursor: pointer; font-size: 12px; line-height: 1; padding: 0;
+      }
+      .v50led-led-popup.is-light .v50led-lp-close { border-color: rgba(15, 23, 42, 0.14); background: #ffffff; color: #334155; }
+      .v50led-lp-wheel { display: block; width: 176px; height: 176px; margin: 0 auto 8px; border-radius: 50%; cursor: crosshair; touch-action: none; }
+      .v50led-lp-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+      .v50led-lp-swatch { width: 22px; height: 22px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.2); flex: 0 0 auto; }
+      .v50led-lp-hex { font-size: 11px; font-family: ui-monospace, Consolas, monospace; color: #a5f3fc; }
+      .v50led-led-popup.is-light .v50led-lp-hex { color: #0e7490; }
+      .v50led-lp-note { font-size: 10px; color: rgba(226, 234, 246, 0.5); margin-left: auto; white-space: nowrap; }
+      .v50led-led-popup.is-light .v50led-lp-note { color: rgba(51, 65, 85, 0.6); }
+      .v50led-lp-bright { display: flex; align-items: center; gap: 8px; }
+      .v50led-lp-label { font-size: 11px; color: var(--v50-muted); flex: 0 0 auto; }
+      .v50led-lp-bright input[type="range"] { flex: 1; min-width: 0; accent-color: #22d3ee; }
+      .v50led-lp-val { font-size: 11px; color: #a5f3fc; flex: 0 0 36px; text-align: right; font-variant-numeric: tabular-nums; }
+      .v50led-led-popup.is-light .v50led-lp-val { color: #0e7490; }
 
       .v50led-btn {
         padding: 9px 16px; border-radius: 12px; font-size: 13px; font-weight: 650;
@@ -1261,10 +1692,25 @@
         .v50led-m-foot { padding: 10px 14px 14px; }
         .v50led-row { flex-wrap: wrap; }
         .v50led-row-label { flex-basis: 100%; }
+        .v50led-hw-map-grid { margin-left: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .v50led-m-sub { display: none; }
       }
     `;
     document.head.appendChild(style);
+  }
+
+  // 统一挂载容器：部分设备安装了 ufitools-aura 等插件，会用
+  // `html.aura2-on body > :not(.a2-shell):not(.a2-portal){display:none!important}`
+  // 隐藏 body 的其他直接子节点；这里挂到带 a2-portal 类的零尺寸容器里避免被隐藏。
+  function getPortal() {
+    let p = document.getElementById(PORTAL_ID);
+    if (!p) {
+      p = document.createElement('div');
+      p.id = PORTAL_ID;
+      p.className = 'a2-portal';
+      document.body.appendChild(p);
+    }
+    return p;
   }
 
   // ============================================================
@@ -1286,10 +1732,16 @@
       '</div>' +
       '<canvas id="v50led-w-canvas"></canvas>' +
       '<div class="v50led-w-label" id="v50led-w-label"></div>';
-    document.body.appendChild(el);
+    getPortal().appendChild(el);
 
     widget = el;
     widgetCanvas = el.querySelector('#v50led-w-canvas');
+    widgetCanvas.addEventListener('click', (e) => {
+      const idx = ledIndexAt(widgetCanvas, e.clientX, e.clientY);
+      if (idx < 0) return;
+      if (!modalOpen) openModal();
+      setTimeout(() => openLedPopup(idx, previewCanvas), 60);
+    });
     wLabelEl = el.querySelector('#v50led-w-label');
     wModeEl = el.querySelector('#v50led-w-mode');
     liveDot = el.querySelector('#v50led-live-dot');
@@ -1397,7 +1849,7 @@
     applyWidgetStyle();
     syncControls();
     updateLabels();
-    pushHwLed(computeLeds(Date.now() / 1000), true);
+    pushHwLed(computeLeds(nowSec()), true);
     if (next) poll();
     if (!opts || !opts.silent) toast(next ? 'LED 已开启' : 'LED 已关闭', 'green');
   }
@@ -1437,7 +1889,7 @@
         '</div>' +
         '<div class="v50led-m-body">' +
           '<div class="v50led-preview">' +
-            '<canvas id="v50led-preview-canvas"></canvas>' +
+            '<canvas id="v50led-preview-canvas" title="点击任意灯珠单独调色 / 亮度"></canvas>' +
             '<div class="v50led-preview-meta">' +
               '<span id="v50led-preview-label">流水灯 · 6 灯珠</span>' +
               '<span class="v50led-preview-tools">' +
@@ -1489,7 +1941,14 @@
               '<input type="range" min="25" max="300" step="5" data-bind="speedPct" aria-label="速度">' +
               '<span class="v50led-val" data-val="speedPct">1.00×</span>' +
             '</div>' +
-            '<div class="v50led-tip">V50 硬件灯板固定 6 颗 LED 灯珠</div>' +
+            '<div class="v50led-sec-title">逐颗独立控制</div>' +
+            '<div class="v50led-tip" style="margin-top:0">点击上方预览灯带（或悬浮灯带）上的任意一颗 LED，弹出<b>色盘 + 亮度条</b>单独设置该颗灯的颜色 / 亮度 / 开关；修改后自动进入「逐颗自定义」灯效。</div>' +
+            '<div class="v50led-row" style="margin-top:8px">' +
+              '<div class="v50led-row-label">第 5 颗屏蔽</div>' +
+              '<label class="v50led-switch"><input type="checkbox" data-bind="maskL5" aria-label="第 5 颗非白色时屏蔽"><span></span></label>' +
+              '<span class="v50led-tip" style="margin-top:0">L5 只有白色通道（CH8）：目标颜色非白色时自动屏蔽，避免串色</span>' +
+            '</div>' +
+            '<div class="v50led-tip">V50 固定 6 颗 LED：L5 只有 1 路白色芯片（通道 8），L1–L4、L6 为 RGB。</div>' +
           '</section>' +
 
           // ---------------- 显示内容 ----------------
@@ -1536,7 +1995,17 @@
               '</div>' +
             '</div>' +
 
-            '<div data-show="speed signal clock">' +
+            '<div data-show="temp">' +
+              '<div class="v50led-sec-title">温度设置</div>' +
+              '<div class="v50led-row">' +
+                '<div class="v50led-row-label">满格温度</div>' +
+                '<input type="number" min="40" max="120" step="1" class="v50led-num" data-bind="tempMaxRange" aria-label="满格温度">' +
+                '<span class="v50led-unit">℃</span>' +
+              '</div>' +
+              '<div class="v50led-tip">温度进度条读取设备 CPU 温度（30℃ ~ 满格温度 映射点亮比例），填充颜色随温控阈值变为白 / 蓝 / 红。</div>' +
+            '</div>' +
+
+            '<div data-show="speed signal clock temp">' +
               '<div class="v50led-sec-title">进度条颜色</div>' +
               '<div class="v50led-row">' +
                 '<div class="v50led-row-label">进度渐变</div>' +
@@ -1597,12 +2066,55 @@
             '</div>' +
             '<div class="v50led-tip">按住灯条标题栏可拖动到任意位置，位置会自动记忆；双击标题栏也可打开本面板。</div>' +
 
-            '<div class="v50led-sec-title">真机 LED 硬件控制</div>' +
+            '<div class="v50led-sec-title">温度控制（温控灯效）</div>' +
+            '<div class="v50led-device-card">' +
+              '<div style="min-width:0">' +
+                '<div class="v50led-device-name">设备温度 <span class="v50led-hw-tag" id="v50led-temp-badge">--℃</span></div>' +
+                '<div class="v50led-device-desc" id="v50led-temp-desc">等待温度数据…</div>' +
+                '<div class="v50led-device-desc" id="v50led-temp-zones"></div>' +
+              '</div>' +
+              '<button type="button" class="v50led-btn v50led-btn-ghost" data-act="refresh-temp" id="v50led-temp-btn">刷新温度</button>' +
+            '</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">温控灯效</div>' +
+              '<label class="v50led-switch"><input type="checkbox" data-bind="tempControl" aria-label="温控灯效"><span></span></label>' +
+              '<span class="v50led-tip" style="margin-top:0">设备温度改变时「温控」灯效与温度进度条颜色随之改变</span>' +
+            '</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">低温阈值</div>' +
+              '<input type="range" min="20" max="80" step="1" data-bind="tempLow" aria-label="低温阈值">' +
+              '<span class="v50led-val" data-val="tempLow">50℃</span>' +
+            '</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">高温阈值</div>' +
+              '<input type="range" min="30" max="110" step="1" data-bind="tempHigh" aria-label="高温阈值">' +
+              '<span class="v50led-val" data-val="tempHigh">70℃</span>' +
+            '</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">温度颜色</div>' +
+              '<div class="v50led-colorctl">' +
+                '<span class="v50led-tip" style="margin:0">≤低温</span>' +
+                '<input type="color" data-bind="tempColorLow" aria-label="低温色">' +
+                '<span class="v50led-tip" style="margin:0">中温</span>' +
+                '<input type="color" data-bind="tempColorMid" aria-label="中温色">' +
+                '<span class="v50led-tip" style="margin:0">高温</span>' +
+                '<input type="color" data-bind="tempColorHigh" aria-label="高温色">' +
+              '</div>' +
+            '</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">温度闪烁</div>' +
+              '<label class="v50led-switch"><input type="checkbox" data-bind="tempBlink" aria-label="温度闪烁"><span></span></label>' +
+              '<input type="range" min="0.2" max="2" step="0.1" data-bind="tempBlinkSec" aria-label="闪烁间隔">' +
+              '<span class="v50led-val" data-val="tempBlinkSec">0.5s</span>' +
+            '</div>' +
+            '<div class="v50led-tip">每 5 秒读取设备温度：≤低温阈值显示低温色（默认白），低温~高温之间显示中温色（默认蓝），>高温阈值显示高温色（默认红）；开启闪烁后按间隔亮灭（参考 V50 温控指示灯）。温度来源优先 /api/baseDeviceInfo，其次设备接口与 root shell 热区。</div>' +
+
+            '<div class="v50led-sec-title">真机 LED 逐颗独立控制</div>' +
             '<div class="v50led-device-card">' +
               '<div style="min-width:0">' +
                 '<div class="v50led-device-name">V50 物理 LED 灯效 <span class="v50led-hw-tag" id="v50led-hw-badge">虚拟灯带</span></div>' +
-                '<div class="v50led-device-desc" id="v50led-hw-desc">点击「探测并接管」让真机 LED 跟随灯效 / 网速 / 信号变化</div>' +
-                '<div class="v50led-device-desc" id="v50led-hw-map">通道：未探测</div>' +
+                '<div class="v50led-device-desc" id="v50led-hw-desc">点击「探测并接管」让 6 颗真机 LED 逐颗跟随灯效 / 网速 / 信号变化</div>' +
+                '<div class="v50led-device-desc" id="v50led-hw-map">LED 映射：未探测</div>' +
               '</div>' +
               '<button type="button" class="v50led-btn v50led-btn-ghost" data-act="probe-hw-led" id="v50led-hw-btn">探测并接管真机 LED</button>' +
             '</div>' +
@@ -1610,7 +2122,35 @@
               '<div class="v50led-row-label">真机 LED 接管</div>' +
               '<label class="v50led-switch"><input type="checkbox" data-bind="hwLed" aria-label="真机 LED 接管"><span></span></label>' +
             '</div>' +
-            '<div class="v50led-tip">需 UFI-TOOLS「高级功能」root shell 支持；接管期间灯效 / 进度条 / 颜色实时下发到 /sys/class/leds（约 15fps），释放后恢复系统指示灯原亮度与 trigger。</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">驱动方式</div>' +
+              '<div class="v50led-seg" id="v50led-hw-backend-seg">' +
+                '<button type="button" data-hw-backend="i2c">AW9523B 逐通道</button>' +
+                '<button type="button" data-hw-backend="sysfs">sysfs 分组兼容</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">灯珠电流上限</div>' +
+              '<input type="range" min="32" max="255" step="1" data-bind="hwDimMax" aria-label="灯珠电流上限">' +
+              '<span class="v50led-val" data-val="hwDimMax">220</span>' +
+            '</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">通道映射</div>' +
+              '<div class="v50led-seg">' +
+                '<button type="button" data-act="hw-map-real">实测映射（默认）</button>' +
+                '<button type="button" data-act="hw-map-single">白色单通道逐颗</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="v50led-hw-map-grid" id="v50led-hw-map-grid"></div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">通道校准</div>' +
+              '<div class="v50led-inline-btns">' +
+                '<button type="button" class="v50led-btn v50led-btn-ghost" data-act="hw-cal" id="v50led-hw-cal-btn">逐通道扫光校准</button>' +
+                '<button type="button" class="v50led-btn v50led-btn-ghost" data-act="refresh-hw-led">重新探测</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="v50led-device-desc" id="v50led-hw-cal">真机实测：16 路 = 6 白 + 5 红 + 5 蓝（无绿色芯片，绿色以白光近似）；L1=[0,1,2] L2=[3,12,13] L3=[4,14,15] L4=[5,6,7] L5=[8]（仅白） L6=[9,10,11]</div>' +
+            '<div class="v50led-tip">需 UFI-TOOLS「高级功能」root shell 支持；默认经 AW9523B I2C（0x20–0x2F）逐颗独立驱动 6 颗 LED，通道颜色按真机实测（白 0,3,5,8,9,14 / 红 2,4,7,11,13 / 蓝 1,6,10,12,15）。映射格式为每个灯珠对应的通道编号（0–15，逗号分隔）。接管前保存寄存器与 sysfs，释放后自动恢复。</div>' +
 
             '<div class="v50led-sec-title">设备物理指示灯</div>' +
             '<div class="v50led-device-card">' +
@@ -1630,7 +2170,7 @@
                 '<button type="button" class="v50led-btn v50led-btn-ghost" data-act="reset">恢复默认配置</button>' +
               '</div>' +
             '</div>' +
-            '<div class="v50led-tip">插件版本 v' + VERSION + ' · 配置保存在浏览器 localStorage（' + CONFIG_KEY + '）</div>' +
+            '<div class="v50led-tip">插件版本 v' + VERSION + ' · 配置自动保存在浏览器 localStorage（' + CONFIG_KEY + '）</div>' +
           '</section>' +
         '</div>' +
         '<div class="v50led-m-foot">' +
@@ -1639,9 +2179,14 @@
         '</div>' +
       '</div>';
 
-    document.body.appendChild(el);
+    getPortal().appendChild(el);
     modal = el;
     previewCanvas = el.querySelector('#v50led-preview-canvas');
+    previewCanvas.addEventListener('click', (e) => {
+      const idx = ledIndexAt(previewCanvas, e.clientX, e.clientY);
+      if (idx >= 0) openLedPopup(idx, previewCanvas);
+      else closeLedPopup();
+    });
     previewLabelEl = el.querySelector('#v50led-preview-label');
     previewHintEl = el.querySelector('#v50led-preview-hint');
 
@@ -1703,6 +2248,16 @@
 
       const posBtn = hit('[data-pos]');
       if (posBtn) { placePreset(posBtn.getAttribute('data-pos')); return; }
+
+      const backendBtn = hit('[data-hw-backend]');
+      if (backendBtn) {
+        cfg.hwBackend = backendBtn.getAttribute('data-hw-backend') === 'sysfs' ? 'sysfs' : 'i2c';
+        saveConfig();
+        syncControls();
+        if (cfg.hwLed) acquireHwLed(false);
+        else releaseHwLed(false);
+        return;
+      }
     });
 
     // 输入事件委托
@@ -1711,6 +2266,34 @@
       if (!(t instanceof Element)) return;
       const bind = t.getAttribute && t.getAttribute('data-bind');
       if (bind) applyBind(bind, t);
+    });
+    el.addEventListener('change', (e) => {
+      const t = e.target;
+      if (!(t instanceof Element)) return;
+      if (t.getAttribute && t.getAttribute('data-hw-map-input') !== null) {
+        const idx = Number(t.getAttribute('data-hw-map-input'));
+        const raw = String(t.value || '').split(/[,\s]+/).map((v) => Number(v))
+          .filter((v) => Number.isInteger(v) && v >= 0 && v < AW_DIM_COUNT);
+        const map = normalizeHwChannelMap(cfg.hwChannelMap).map((g) => g.slice());
+        if (idx >= 0 && idx < LED_COUNT && raw.length) {
+          map[idx] = Array.from(new Set(raw));
+          const used = new Set();
+          map.forEach((g) => g.forEach((ch) => used.add(ch)));
+          if (used.size >= LED_COUNT) {
+            cfg.hwChannelMap = map;
+            saveConfig();
+            hw.lastCmd = '';
+            updateHwLedUI();
+            pushHwLed(computeLeds(nowSec()), true);
+          } else {
+            toast('6 颗 LED 至少需占用 6 个不同通道', 'red');
+            syncHwMapUI();
+          }
+        } else {
+          toast('请填写 0–15 的通道编号（逗号分隔）', 'red');
+          syncHwMapUI();
+        }
+      }
     });
     syncTheme();
   }
@@ -1747,6 +2330,7 @@
     }
     if (act === 'toggle-indicator') { toggleIndicator(); return; }
     if (act === 'probe-hw-led') {
+      if (hw.calRunning) { stopHwCalibration(true); return; }
       if (hw.acquired) releaseHwLed(false);
       else acquireHwLed(false);
       return;
@@ -1755,6 +2339,51 @@
       probeHwLed(false).then((ok) => { if (ok && cfg.hwLed) acquireHwLed(true); });
       return;
     }
+    if (act === 'hw-cal') {
+      if (hw.calRunning) stopHwCalibration(true);
+      else startHwCalibration();
+      return;
+    }
+    if (act === 'hw-map-real' || act === 'hw-map-single') {
+      cfg.hwChannelMap = deepClone(act === 'hw-map-real' ? HW_MAP_REAL : HW_MAP_SINGLE);
+      cfg.hwMapVersion = 4;
+      cfg.hwBackend = 'i2c';
+      saveConfig();
+      syncControls();
+      if (cfg.hwLed) acquireHwLed(false);
+      toast(act === 'hw-map-real' ? '已恢复真机实测映射（6 白 / 5 红 / 5 蓝）' : '已切换为白色单通道逐颗映射', 'green');
+      return;
+    }
+    if (act === 'refresh-temp') {
+      pollThermal(true).then(() => {
+        updateThermalUI();
+        if (modalOpen) syncControls();
+        toast(thermal.temp !== null ? thermalLabel() : (thermal.error || '未获取到温度'), thermal.temp !== null ? 'green' : 'red');
+      });
+      return;
+    }
+  }
+
+  // 逐颗控制：修改任意一颗时自动切换到「逐颗自定义」灯效
+  function ensureManualMode() {
+    if (cfg.content !== 'effect' || cfg.effect !== 'manual') {
+      cfg.content = 'effect';
+      cfg.effect = 'manual';
+      cfg.lastEffect = 'manual';
+    }
+    cfg.ledOn = true;
+  }
+
+  function setLedItem(idx, patch) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= LED_COUNT) return;
+    const list = normalizeLeds(cfg.leds);
+    const cur = list[idx];
+    if (patch && patch.on !== undefined) cur.on = !!patch.on;
+    if (patch && patch.color !== undefined) cur.color = safeHex(patch.color, cur.color);
+    if (patch && patch.bright !== undefined) cur.bright = clamp(Number(patch.bright) || 0, 0, 100);
+    cfg.leds = list;
+    ensureManualMode();
+    afterChange();
   }
 
   function resetConfig() {
@@ -1764,10 +2393,13 @@
       cfg[k] = fresh[k];
     });
     cfg.widget = fresh.widget;
+    cfg.leds = normalizeLeds(cfg.leds);
+    evalThermal();
     persistNow();
     applyWidgetStyle();
     syncControls();
     refreshBadges();
+    updateThermalUI();
     if (cfg.hwLed) acquireHwLed(false);
     else releaseHwLed(false);
     toast('已恢复默认配置', 'green');
@@ -1787,6 +2419,30 @@
       case 'speedMax': cfg.speedMax = clamp(Number(el.value) || 100, 1, 5000); break;
       case 'showLabel': cfg.widget.showLabel = !!el.checked; break;
       case 'enabled': cfg.enabled = !!el.checked; break;
+      case 'hwDimMax': cfg.hwDimMax = clamp(Number(el.value) || DEFAULTS.hwDimMax, 32, 255); break;
+      case 'maskL5': cfg.maskL5 = !!el.checked; break;
+      case 'tempControl':
+        cfg.tempControl = !!el.checked;
+        evalThermal();
+        break;
+      case 'tempLow':
+        cfg.tempLow = clamp(Number(el.value) || DEFAULTS.tempLow, 20, 90);
+        if (cfg.tempLow >= cfg.tempHigh) cfg.tempHigh = Math.min(110, cfg.tempLow + 1);
+        evalThermal();
+        break;
+      case 'tempHigh':
+        cfg.tempHigh = clamp(Number(el.value) || DEFAULTS.tempHigh, 21, 110);
+        if (cfg.tempHigh <= cfg.tempLow) cfg.tempLow = Math.max(20, cfg.tempHigh - 1);
+        evalThermal();
+        break;
+      case 'tempColorLow': cfg.tempColorLow = safeHex(el.value, cfg.tempColorLow); break;
+      case 'tempColorMid': cfg.tempColorMid = safeHex(el.value, cfg.tempColorMid); break;
+      case 'tempColorHigh': cfg.tempColorHigh = safeHex(el.value, cfg.tempColorHigh); break;
+      case 'tempBlink': cfg.tempBlink = !!el.checked; break;
+      case 'tempBlinkSec': cfg.tempBlinkSec = clamp(Number(el.value) || DEFAULTS.tempBlinkSec, 0.15, 3); break;
+      case 'tempMaxRange':
+        cfg.tempMaxRange = clamp(Number(el.value) || DEFAULTS.tempMaxRange, 40, 120);
+        break;
       case 'hwLed':
         cfg.hwLed = !!el.checked;
         if (cfg.hwLed) acquireHwLed(false);
@@ -1796,6 +2452,7 @@
     }
     saveConfig();
     refreshBadges();
+    updateThermalUI();
     applyWidgetStyle();
     syncExtControls();
     updateExtPanel();
@@ -1835,12 +2492,276 @@
     const valMap = {
       brightnessPct: Math.round(cfg.brightness * 100) + '%',
       speedPct: Number(cfg.speed).toFixed(2) + '×',
-      opacityPct: Math.round(cfg.widget.opacity * 100) + '%'
+      opacityPct: Math.round(cfg.widget.opacity * 100) + '%',
+      hwDimMax: String(cfg.hwDimMax),
+      tempLow: cfg.tempLow + '℃',
+      tempHigh: cfg.tempHigh + '℃',
+      tempBlinkSec: Number(cfg.tempBlinkSec).toFixed(1) + 's'
     };
     qa('[data-val]').forEach((el) => {
       const k = el.getAttribute('data-val');
       if (valMap[k] !== undefined) el.textContent = valMap[k];
     });
+    qa('[data-hw-backend]').forEach((b) => {
+      b.classList.toggle('is-active', b.getAttribute('data-hw-backend') === cfg.hwBackend);
+    });
+    syncHwMapUI();
+    syncLedPopup();
+    updateThermalUI();
+  }
+
+  function syncHwMapUI() {
+    if (!modal) return;
+    const grid = modal.querySelector('#v50led-hw-map-grid');
+    if (!grid) return;
+    const map = normalizeHwChannelMap(cfg.hwChannelMap);
+    const existing = grid.querySelectorAll('[data-hw-map-input]');
+    if (existing.length === LED_COUNT && map.every((g, i) => existing[i].value === g.join(','))) return;
+    grid.innerHTML = map.map((g, i) =>
+      '<label class="v50led-hw-map-item"><span>LED ' + (i + 1) + '</span>' +
+      '<input type="text" data-hw-map-input="' + i + '" value="' + g.join(',') + '" spellcheck="false" aria-label="LED ' + (i + 1) + ' 通道映射"></label>'
+    ).join('');
+  }
+
+  // ============================================================
+  // 10.5 逐颗调色弹窗（点击预览灯带 / 悬浮灯带上的 LED → HSV 色盘 + 亮度条）
+  // ============================================================
+  const ledPopup = { el: null, idx: -1, wheel: null, ctx: null, cache: null, cacheSize: 0, dragging: false, h: 0, s: 0, anchorCanvas: null };
+
+  function rgbToHsv(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    let h = 0;
+    if (d) {
+      if (mx === r) h = ((g - b) / d) % 6;
+      else if (mx === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h /= 6;
+      if (h < 0) h += 1;
+    }
+    return { h, s: mx === 0 ? 0 : d / mx, v: mx };
+  }
+  function rgbHex(rgb) {
+    return '#' + rgb.map((v) => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0')).join('');
+  }
+
+  function ledIndexAt(canvas, clientX, clientY) {
+    if (!canvas) return -1;
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left, y = clientY - rect.top;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (x < 0 || y < 0 || x > w || y > h) return -1;
+    const n = LED_COUNT;
+    const padX = Math.max(10, w * 0.036);
+    const cell = (w - padX * 2) / n;
+    const cy = h / 2;
+    const ledR = Math.min(cell * 0.28, h * 0.23);
+    const hitR = Math.max(ledR * 1.6, cell * 0.44);
+    for (let i = 0; i < n; i++) {
+      const cx = padX + cell * (i + 0.5);
+      if (Math.hypot(x - cx, y - cy) <= hitR) return i;
+    }
+    return -1;
+  }
+
+  function buildWheelCache(size) {
+    if (ledPopup.cache && ledPopup.cacheSize === size) return ledPopup.cache;
+    const c = document.createElement('canvas');
+    c.width = size; c.height = size;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(size, size);
+    const R = size / 2 - 2, cx = size / 2, cy = size / 2;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = x - cx + 0.5, dy = y - cy + 0.5;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist > R) continue;
+        let ang = Math.atan2(dy, dx);
+        if (ang < 0) ang += Math.PI * 2;
+        const rgb = hsvToRgb(ang / (Math.PI * 2), clamp(dist / R, 0, 1), 1);
+        const p = (y * size + x) * 4;
+        img.data[p] = Math.round(clamp(rgb[0], 0, 255));
+        img.data[p + 1] = Math.round(clamp(rgb[1], 0, 255));
+        img.data[p + 2] = Math.round(clamp(rgb[2], 0, 255));
+        img.data[p + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    ledPopup.cache = c;
+    ledPopup.cacheSize = size;
+    return c;
+  }
+
+  function drawLedWheel() {
+    const wheel = ledPopup.wheel;
+    if (!wheel) return;
+    const size = 176;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const px = Math.round(size * dpr);
+    if (wheel.width !== px || wheel.height !== px) { wheel.width = px; wheel.height = px; }
+    const ctx = wheel.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size, size);
+    ctx.drawImage(buildWheelCache(size), 0, 0, size, size);
+    const R = size / 2 - 2, cx = size / 2, cy = size / 2;
+    const ang = ledPopup.h * Math.PI * 2;
+    const x = cx + Math.cos(ang) * R * ledPopup.s;
+    const y = cy + Math.sin(ang) * R * ledPopup.s;
+    ctx.beginPath();
+    ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, 8.5, 0, Math.PI * 2);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(0,0,0,.65)';
+    ctx.stroke();
+  }
+
+  function ensureLedPopup() {
+    if (ledPopup.el && ledPopup.el.isConnected) return ledPopup.el;
+    const el = document.createElement('div');
+    el.id = 'v50led-led-popup';
+    el.className = 'v50led-led-popup';
+    el.style.display = 'none';
+    el.innerHTML =
+      '<div class="v50led-lp-head">' +
+        '<span class="v50led-lp-title"><span data-lp-title>LED 1</span><span class="v50led-lp-ch" data-lp-ch></span></span>' +
+        '<label class="v50led-switch v50led-switch-sm" title="点亮 / 熄灭该灯"><input type="checkbox" data-lp-on aria-label="该灯开关"><span></span></label>' +
+        '<button type="button" class="v50led-lp-close" data-lp-close aria-label="关闭">✕</button>' +
+      '</div>' +
+      '<canvas class="v50led-lp-wheel" data-lp-wheel width="352" height="352" aria-label="色盘"></canvas>' +
+      '<div class="v50led-lp-row">' +
+        '<span class="v50led-lp-swatch" data-lp-swatch></span>' +
+        '<span class="v50led-lp-hex" data-lp-hex>#FFFFFF</span>' +
+        '<span class="v50led-lp-note" data-lp-note></span>' +
+      '</div>' +
+      '<div class="v50led-lp-bright">' +
+        '<span class="v50led-lp-label">亮度</span>' +
+        '<input type="range" min="0" max="100" step="1" data-lp-bright aria-label="LED 亮度">' +
+        '<span class="v50led-lp-val" data-lp-val>100%</span>' +
+      '</div>';
+    getPortal().appendChild(el);
+    ledPopup.el = el;
+    ledPopup.wheel = el.querySelector('[data-lp-wheel]');
+
+    el.querySelector('[data-lp-close]').addEventListener('click', closeLedPopup);
+    el.querySelector('[data-lp-on]').addEventListener('change', (e) => {
+      if (ledPopup.idx < 0) return;
+      const cur = normalizeLeds(cfg.leds)[ledPopup.idx];
+      const on = !!e.target.checked;
+      setLedItem(ledPopup.idx, { on, bright: on && cur.bright <= 0 ? 100 : cur.bright });
+    });
+    const brEl = el.querySelector('[data-lp-bright]');
+    brEl.addEventListener('input', () => {
+      if (ledPopup.idx < 0) return;
+      const v = clamp(Number(brEl.value) || 0, 0, 100);
+      setLedItem(ledPopup.idx, { bright: v, on: v > 0 ? true : false });
+    });
+
+    const wheel = ledPopup.wheel;
+    const pick = (e) => {
+      if (ledPopup.idx < 0) return;
+      const rect = wheel.getBoundingClientRect();
+      const size = Math.min(rect.width, rect.height) || 176;
+      const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+      const dx = e.clientX - cx, dy = e.clientY - cy;
+      const R = size / 2 - 2;
+      let ang = Math.atan2(dy, dx);
+      if (ang < 0) ang += Math.PI * 2;
+      const h = ang / (Math.PI * 2);
+      const s = clamp(Math.sqrt(dx * dx + dy * dy) / R, 0, 1);
+      ledPopup.h = h;
+      ledPopup.s = s;
+      const hex = rgbHex(hsvToRgb(h, s, 1));
+      setLedItem(ledPopup.idx, { color: hex, on: true });
+    };
+    wheel.addEventListener('pointerdown', (e) => {
+      ledPopup.dragging = true;
+      try { wheel.setPointerCapture(e.pointerId); } catch (err) {}
+      pick(e);
+      e.preventDefault();
+    });
+    wheel.addEventListener('pointermove', (e) => { if (ledPopup.dragging) pick(e); });
+    const endDrag = () => { ledPopup.dragging = false; };
+    wheel.addEventListener('pointerup', endDrag);
+    wheel.addEventListener('pointercancel', endDrag);
+    return el;
+  }
+
+  function syncLedPopup() {
+    if (!ledPopup.el || ledPopup.idx < 0) return;
+    const item = normalizeLeds(cfg.leds)[ledPopup.idx];
+    const map = normalizeHwChannelMap(cfg.hwChannelMap);
+    const el = ledPopup.el;
+    const ch = (map[ledPopup.idx] || []).join(',');
+    const title = el.querySelector('[data-lp-title]');
+    if (title) title.textContent = 'LED ' + (ledPopup.idx + 1);
+    const chEl = el.querySelector('[data-lp-ch]');
+    if (chEl) chEl.textContent = 'CH ' + ch;
+    const onEl = el.querySelector('[data-lp-on]');
+    if (onEl) onEl.checked = !!item.on;
+    const brEl = el.querySelector('[data-lp-bright]');
+    if (brEl && String(brEl.value) !== String(Math.round(item.bright))) brEl.value = Math.round(item.bright);
+    const valEl = el.querySelector('[data-lp-val]');
+    if (valEl) valEl.textContent = Math.round(item.bright) + '%';
+    const hexEl = el.querySelector('[data-lp-hex]');
+    if (hexEl) hexEl.textContent = item.color.toUpperCase();
+    const sw = el.querySelector('[data-lp-swatch]');
+    if (sw) sw.style.background = item.color;
+    const note = el.querySelector('[data-lp-note]');
+    if (note) note.textContent = ledPopup.idx === 4 ? 'L5 仅白色' : '';
+    if (!ledPopup.dragging) {
+      const hsv = rgbToHsv.apply(null, hexToRgb(item.color));
+      ledPopup.h = hsv.h;
+      ledPopup.s = hsv.s;
+    }
+    drawLedWheel();
+  }
+
+  function positionLedPopup() {
+    const el = ledPopup.el;
+    const canvas = ledPopup.anchorCanvas || previewCanvas;
+    if (!el || !canvas || ledPopup.idx < 0) return;
+    const rect = canvas.getBoundingClientRect();
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (w < 2 || h < 2) return;
+    const padX = Math.max(10, w * 0.036);
+    const cell = (w - padX * 2) / LED_COUNT;
+    const cx = padX + cell * (ledPopup.idx + 0.5);
+    const cy = h / 2;
+    const ledR = Math.min(cell * 0.28, h * 0.23);
+    const pw = el.offsetWidth || 224, ph = el.offsetHeight || 300;
+    let x = rect.left + cx - pw / 2;
+    let y = rect.top + cy + ledR + 12;
+    if (y + ph > window.innerHeight - 8) y = rect.top + cy - ledR - 12 - ph;
+    if (y < 8) y = 8;
+    x = clamp(x, 8, Math.max(8, window.innerWidth - pw - 8));
+    el.style.left = Math.round(x) + 'px';
+    el.style.top = Math.round(y) + 'px';
+  }
+
+  function openLedPopup(idx, canvas) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= LED_COUNT) return;
+    const el = ensureLedPopup();
+    ledPopup.idx = idx;
+    ledPopup.anchorCanvas = canvas || previewCanvas;
+    const item = normalizeLeds(cfg.leds)[idx];
+    const hsv = rgbToHsv.apply(null, hexToRgb(item.color));
+    ledPopup.h = hsv.h;
+    ledPopup.s = hsv.s;
+    el.classList.toggle('is-light', document.documentElement.classList.contains('kn-theme-light'));
+    el.style.display = 'block';
+    syncLedPopup();
+    positionLedPopup();
+  }
+
+  function closeLedPopup() {
+    if (ledPopup.el) ledPopup.el.style.display = 'none';
+    ledPopup.idx = -1;
+    ledPopup.dragging = false;
   }
 
   function syncControls() {
@@ -1858,7 +2779,18 @@
       showLabel: () => !!cfg.widget.showLabel,
       enabled: () => !!cfg.enabled,
       ledOn: () => !!cfg.ledOn,
-      hwLed: () => !!cfg.hwLed
+      hwLed: () => !!cfg.hwLed,
+      hwDimMax: () => cfg.hwDimMax,
+      maskL5: () => !!cfg.maskL5,
+      tempControl: () => !!cfg.tempControl,
+      tempLow: () => cfg.tempLow,
+      tempHigh: () => cfg.tempHigh,
+      tempColorLow: () => cfg.tempColorLow,
+      tempColorMid: () => cfg.tempColorMid,
+      tempColorHigh: () => cfg.tempColorHigh,
+      tempBlink: () => !!cfg.tempBlink,
+      tempBlinkSec: () => cfg.tempBlinkSec,
+      tempMaxRange: () => cfg.tempMaxRange
     };
     Array.prototype.slice.call(modal.querySelectorAll('[data-bind]')).forEach((el) => {
       const k = el.getAttribute('data-bind');
@@ -1891,6 +2823,7 @@
     if (!modal) buildModal();
     modalOpen = true;
     modal.classList.add('is-open');
+    try { modal.style.setProperty('display', 'flex', 'important'); } catch (e) {}
     syncTheme();
     switchTab(modal.querySelector('.v50led-tab-btn.is-active') ? modal.querySelector('.v50led-tab-btn.is-active').getAttribute('data-tab') : 'effect');
     syncControls();
@@ -1900,8 +2833,10 @@
 
   function closeModal() {
     if (!modal) return;
+    closeLedPopup();
     modalOpen = false;
     modal.classList.remove('is-open');
+    try { modal.style.removeProperty('display'); } catch (e) {}
     persistNow();
   }
 
@@ -1975,10 +2910,12 @@
   }
 
   // ============================================================
-  // 11.5 真机 LED 硬件驱动（/api/root_shell → /sys/class/leds）
-  //   - 探测 AW9523B (red/green/blue/aw_led) 与 SC27xx (sc27xx:red/green/blue)
-  //   - 6 个 RGB 通道映射 6 颗 LED，按颜色分量实时写 brightness
-  //   - 接管前保存原亮度与 trigger，释放时恢复，避免长期占用系统指示灯
+  // 11.5 真机 LED 逐颗独立驱动（/api/root_shell → AW9523B I2C）
+  //   - AW9523B (bus 3, 0x5b) 的 0x20–0x2F 为 16 路独立 DIM 电流寄存器
+  //   - 将 6 颗 LED 映射到独立通道组，跑马灯 / 流水灯 / 进度条逐颗独立亮灭
+  //   - 支持逐通道扫光校准与自定义映射
+  //   - 接管前保存 AW9523B 寄存器与 sysfs 状态，释放时恢复
+  //   - 保留 v2.0.0 的 /sys/class/leds 整组驱动作为兼容回退
   // ============================================================
   const HW_CHANNEL_ORDER = ['red', 'green', 'blue', 'sc27xx:red', 'sc27xx:green', 'sc27xx:blue', 'aw_led'];
 
@@ -2048,17 +2985,64 @@
     return out;
   }
 
+  function normalizeHwChannelMap(map) {
+    if (!Array.isArray(map) || map.length !== LED_COUNT) return deepClone(HW_MAP_REAL);
+    const used = new Set();
+    const out = [];
+    for (let i = 0; i < LED_COUNT; i++) {
+      const raw = Array.isArray(map[i]) ? map[i] : String(map[i] || '').split(/[,\s]+/);
+      const list = [];
+      raw.forEach((v) => {
+        const n = Number(v);
+        if (Number.isInteger(n) && n >= 0 && n < AW_DIM_COUNT && !list.includes(n)) list.push(n);
+      });
+      if (!list.length) return deepClone(HW_MAP_REAL);
+      out.push(list);
+      list.forEach((n) => used.add(n));
+    }
+    return used.size < LED_COUNT ? deepClone(HW_MAP_REAL) : out;
+  }
+
+  function awDimReg(ch) {
+    return '0x' + (AW_DIM_FIRST + ch).toString(16);
+  }
+
   function probeCommand() {
-    return 'for p in /sys/class/leds/*; do n=${p##*/}; case "$n" in mmc*) continue;; esac; echo "$n|$(cat $p/max_brightness 2>/dev/null)|$(cat $p/brightness 2>/dev/null)|$(cat $p/trigger 2>/dev/null | sed "s/ .*//")"; done';
+    const aw = 'echo "AW_CHIPID=$(i2cget -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_CHIPID + ' 2>/dev/null)"; ' +
+      'echo "AW_MODE0=$(i2cget -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE0 + ' 2>/dev/null)"; ' +
+      'echo "AW_MODE1=$(i2cget -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE1 + ' 2>/dev/null)"; ' +
+      'echo -n "AW_DIMS="; for r in $(seq 32 47); do i2cget -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' $r 2>/dev/null; done; echo';
+    const sysfs = 'for p in /sys/class/leds/*; do n=${p##*/}; case "$n" in mmc*) continue;; esac; echo "$n|$(cat $p/max_brightness 2>/dev/null)|$(cat $p/brightness 2>/dev/null)|$(cat $p/trigger 2>/dev/null | sed "s/ .*//")"; done';
+    return aw + '; ' + sysfs;
+  }
+
+  function parseAwProbe(text) {
+    const s = String(text || '');
+    const chip = /AW_CHIPID=(0x[0-9a-fA-F]{2})/.exec(s);
+    const m0 = /AW_MODE0=(0x[0-9a-fA-F]{2})/.exec(s);
+    const m1 = /AW_MODE1=(0x[0-9a-fA-F]{2})/.exec(s);
+    const dims = /AW_DIMS=([^\n]*)/.exec(s);
+    const vals = dims ? (dims[1].match(/0x[0-9a-fA-F]{2}/g) || []) : [];
+    const out = {
+      chipid: chip ? parseInt(chip[1], 16) : null,
+      mode0: m0 ? parseInt(m0[1], 16) : 0,
+      mode1: m1 ? parseInt(m1[1], 16) : 0,
+      dims: []
+    };
+    for (let i = 0; i < AW_DIM_COUNT; i++) {
+      out.dims.push(vals[i] ? parseInt(vals[i], 16) : 0);
+    }
+    return out;
   }
 
   async function probeHwLed(silent) {
-    if (hw.busy) return false;
+    if (hw.busy && !await waitHwIdle(2000)) return false;
     hw.busy = true;
     try {
-      const res = await callRootShell(probeCommand(), 10000);
+      const res = await callRootShell(probeCommand(), 12000);
       if (!res.ok) {
         hw.backend = null;
+        hw.i2cAvailable = false;
         hw.probed = true;
         hw.error = '无法访问 root shell：' + res.error + '（请在 UFI-TOOLS 高级功能中开启 root shell）';
         updateHwLedUI();
@@ -2066,6 +3050,9 @@
         return false;
       }
       hw.backend = 'root';
+      const aw = parseAwProbe(res.content);
+      hw.i2cAvailable = aw.chipid === 0x23;
+      hw.i2cRegs = aw;
       const list = parseHwProbe(res.content);
       list.sort((a, b) => {
         const ia = HW_CHANNEL_ORDER.indexOf(a.name), ib = HW_CHANNEL_ORDER.indexOf(b.name);
@@ -2074,10 +3061,15 @@
       hw.channels = list.filter((ch) => ch.name !== 'aw_led').slice(0, LED_COUNT);
       hw.enableChannel = list.find((ch) => ch.name === 'aw_led') || null;
       hw.probed = true;
-      hw.error = hw.channels.length ? '' : '未发现可写的 LED 通道';
+      hw.error = (hw.i2cAvailable || hw.channels.length) ? '' : '未发现可写的 LED 通道';
       updateHwLedUI();
-      if (!silent) toast('探测到 ' + hw.channels.length + ' 个真机 LED 通道', hw.channels.length ? 'green' : 'red');
-      return hw.channels.length > 0;
+      if (!silent) {
+        toast(hw.i2cAvailable
+          ? '探测到 AW9523B 16 路独立通道，可逐颗控制 6 颗 LED'
+          : ('探测到 ' + hw.channels.length + ' 个 sysfs 通道（分组控制）'),
+        (hw.i2cAvailable || hw.channels.length) ? 'green' : 'red');
+      }
+      return hw.i2cAvailable || hw.channels.length > 0;
     } catch (e) {
       hw.error = '探测失败：' + (e && e.message ? e.message : '未知错误');
       hw.probed = true;
@@ -2089,7 +3081,58 @@
     }
   }
 
+  // 把期望 RGB 分解到实物「白 + 红 + 蓝」三种芯片（板子没有绿色芯片，绿色由白光近似）
+  // 白光承担三色公共分量与绿色分量；红/蓝通道只补白光之外的饱和色度
+  function awColorFactors(c) {
+    const r = clamp((Number(c[0]) || 0) / 255, 0, 1);
+    const g = clamp((Number(c[1]) || 0) / 255, 0, 1);
+    const b = clamp((Number(c[2]) || 0) / 255, 0, 1);
+    const base = Math.min(r, g, b);
+    const w = clamp(base + 0.55 * Math.max(0, g - base), 0, 1);
+    const rest = Math.max(0.01, 1 - w);
+    return {
+      w,
+      r: clamp((r - w) / rest, 0, 1),
+      b: clamp((b - w) / rest, 0, 1)
+    };
+  }
+
+  // 按真机实测映射把 6 颗 LED 的颜色/亮度换算成 AW9523B 16 路 DIM 值
+  function computeAwDims(leds) {
+    const dims = new Array(AW_DIM_COUNT).fill(0);
+    const map = normalizeHwChannelMap(cfg.hwChannelMap);
+    const gain = cfg.hwDimMax;
+    for (let i = 0; i < LED_COUNT; i++) {
+      const led = leds[i % leds.length] || { c: [0, 0, 0], a: 0 };
+      // 第 5 颗（索引 4）仅白色通道：非白色时强制屏蔽，避免串色
+      const masked = i === 4 && cfg.maskL5 && led.a > 0 && l5NeedsMask(led.c || [0, 0, 0]);
+      const a = masked ? 0 : clamp(Number(led.a) || 0, 0, 1) * clamp(Number(cfg.brightness) || 0, 0, 1);
+      const factors = awColorFactors(led.c || [0, 0, 0]);
+      (map[i] || []).forEach((ch) => {
+        if (ch < 0 || ch >= AW_DIM_COUNT) return;
+        const role = AW_CH_COLOR[ch];
+        const factor = role === 'r' ? factors.r : (role === 'b' ? factors.b : factors.w);
+        const v = Math.round(clamp(a * factor, 0, 1) * gain);
+        if (v > dims[ch]) dims[ch] = v;
+      });
+    }
+    // 未被映射的通道强制熄灭，避免残留亮度
+    return dims;
+  }
+
+  // 只下发与上帧不同的通道，降低 root shell 开销（16 路全写约 150ms）
+  function buildAwCommand(dims) {
+    const cmds = [];
+    for (let ch = 0; ch < AW_DIM_COUNT; ch++) {
+      const v = clamp(Math.round(dims[ch] || 0), 0, 255);
+      if (v === hw.lastDims[ch] && !hw.calRunning) continue;
+      cmds.push('i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + awDimReg(ch) + ' 0x' + v.toString(16).padStart(2, '0') + ' b');
+    }
+    return cmds.join('; ');
+  }
+
   function buildHwCommand(leds) {
+    if (hw.mode === 'i2c') return buildAwCommand(computeAwDims(leds));
     const cmds = [];
     hw.channels.forEach((ch, i) => {
       const led = leds[i % leds.length] || { c: [0, 0, 0], a: 0 };
@@ -2107,19 +3150,49 @@
   }
 
   function buildHwRestoreCommand() {
-    if (!hw.saved) return '';
     const cmds = [];
-    Object.keys(hw.saved).forEach((name) => {
-      const s = hw.saved[name];
-      const p = '/sys/class/leds/' + name;
-      if (s.trigger && s.trigger !== 'none') cmds.push('echo ' + s.trigger + ' > ' + p + '/trigger');
-      cmds.push('echo ' + Number(s.brightness || 0) + ' > ' + p + '/brightness');
-    });
+    if (hw.mode === 'i2c' && hw.savedI2c) {
+      const s = hw.savedI2c;
+      cmds.push('i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE0 + ' 0x' + s.mode0.toString(16).padStart(2, '0') + ' b');
+      cmds.push('i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE1 + ' 0x' + s.mode1.toString(16).padStart(2, '0') + ' b');
+      s.dims.forEach((v, ch) => {
+        cmds.push('i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + awDimReg(ch) + ' 0x' + v.toString(16).padStart(2, '0') + ' b');
+      });
+    }
+    if (hw.saved) {
+      Object.keys(hw.saved).forEach((name) => {
+        const s = hw.saved[name];
+        const p = '/sys/class/leds/' + name;
+        if (s.trigger && s.trigger !== 'none') cmds.push('echo ' + s.trigger + ' > ' + p + '/trigger');
+        cmds.push('echo ' + Number(s.brightness || 0) + ' > ' + p + '/brightness');
+      });
+    }
     return cmds.join('; ');
   }
 
+  function saveSysfsChannels() {
+    const saved = {};
+    const cmds = [];
+    const all = hw.channels.concat(hw.enableChannel ? [hw.enableChannel] : []);
+    all.forEach((ch) => {
+      saved[ch.name] = { brightness: ch.brightness, trigger: ch.trigger };
+      if (ch.trigger !== 'none') cmds.push('echo none > ' + ch.path + '/trigger');
+      cmds.push('echo 0 > ' + ch.path + '/brightness');
+    });
+    return { saved, cmds };
+  }
+
+  async function waitHwIdle(maxMs) {
+    const end = Date.now() + (maxMs || 2000);
+    while (hw.busy && Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    return !hw.busy;
+  }
+
   async function acquireHwLed(silent) {
-    if (hw.busy) return false;
+    if (hw.busy && !await waitHwIdle(2000)) return false;
+    stopHwCalibration(true);
     if (!hw.probed) {
       const ok = await probeHwLed(true);
       if (!ok) {
@@ -2127,7 +3200,8 @@
         return false;
       }
     }
-    if (!hw.channels.length) {
+    const wantI2c = cfg.hwBackend !== 'sysfs' && hw.i2cAvailable;
+    if (!wantI2c && !hw.channels.length) {
       hw.error = '没有可接管的真机 LED 通道';
       updateHwLedUI();
       if (!silent) toast(hw.error, 'red');
@@ -2135,28 +3209,42 @@
     }
     hw.busy = true;
     try {
-      const saved = {};
-      const cmds = [];
-      hw.channels.forEach((ch) => {
-        saved[ch.name] = { brightness: ch.brightness, trigger: ch.trigger };
-        if (ch.trigger !== 'none') cmds.push('echo none > ' + ch.path + '/trigger');
-        cmds.push('echo 0 > ' + ch.path + '/brightness');
-      });
-      if (hw.enableChannel) {
-        saved[hw.enableChannel.name] = { brightness: hw.enableChannel.brightness, trigger: hw.enableChannel.trigger };
-        if (hw.enableChannel.trigger !== 'none') cmds.push('echo none > ' + hw.enableChannel.path + '/trigger');
+      const sys = saveSysfsChannels();
+      const cmds = sys.cmds.slice();
+      let savedI2c = null;
+      if (wantI2c) {
+        const aw = await callRootShell(
+          'echo "AW_MODE0=$(i2cget -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE0 + ')"; ' +
+          'echo "AW_MODE1=$(i2cget -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE1 + ')"; ' +
+          'echo -n "AW_DIMS="; for r in $(seq 32 47); do i2cget -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' $r; done; echo',
+          10000
+        );
+        if (!aw.ok) throw new Error(aw.error);
+        savedI2c = parseAwProbe(aw.content);
+        cmds.push('i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE0 + ' 0x00 b');
+        cmds.push('i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE1 + ' 0x00 b');
+        for (let ch = 0; ch < AW_DIM_COUNT; ch++) {
+          cmds.push('i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + awDimReg(ch) + ' 0x00 b');
+        }
+      } else if (hw.enableChannel) {
         cmds.push('echo ' + hw.enableChannel.max + ' > ' + hw.enableChannel.path + '/brightness');
       }
-      const res = await callRootShell(cmds.join('; '), 10000);
+      const res = await callRootShell(cmds.join('; '), 12000);
       if (!res.ok) throw new Error(res.error);
-      hw.saved = saved;
+      hw.saved = sys.saved;
+      hw.savedI2c = savedI2c;
+      hw.mode = wantI2c ? 'i2c' : 'sysfs';
+      hw.lastDims = new Array(AW_DIM_COUNT).fill(0);
       hw.acquired = true;
       hw.failCount = 0;
       hw.lastCmd = '';
       hw.error = '';
+      hw.busy = false; // 先释放忙碌标志，确保首帧下发不被跳过
       updateHwLedUI();
-      pushHwLed(computeLeds(Date.now() / 1000), true);
-      if (!silent) toast('已接管真机 LED（' + hw.channels.length + ' 通道）', 'green');
+      pushHwLed(computeLeds(nowSec()), true);
+      if (!silent) toast(wantI2c
+        ? '已接管 AW9523B 16 路通道，6 颗 LED 逐颗独立控制'
+        : '已接管真机 LED（' + hw.channels.length + ' 通道分组）', 'green');
       return true;
     } catch (e) {
       hw.error = '接管失败：' + (e && e.message ? e.message : '未知错误');
@@ -2168,42 +3256,51 @@
     }
   }
 
+  function sendRootShellKeepalive(cmd) {
+    if (!cmd) return;
+    try {
+      const base = (typeof KANO_baseURL !== 'undefined' && KANO_baseURL) ? KANO_baseURL : '/api';
+      const headers = (typeof common_headers !== 'undefined' && common_headers) ? Object.assign({}, common_headers) : {};
+      headers['Content-Type'] = 'application/json';
+      fetch(base + '/root_shell', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ command: cmd, timeout: 6000 }),
+        keepalive: true
+      }).catch(() => {});
+    } catch (e) {}
+  }
+
   function releaseHwLed(silent) {
-    if (!hw.acquired && !hw.saved) return;
+    if (!hw.acquired && !hw.saved && !hw.savedI2c) return;
     const cmd = buildHwRestoreCommand();
     hw.acquired = false;
+    hw.mode = null;
     hw.saved = null;
+    hw.savedI2c = null;
     hw.lastCmd = '';
-    if (cmd) {
-      try {
-        const base = (typeof KANO_baseURL !== 'undefined' && KANO_baseURL) ? KANO_baseURL : '/api';
-        const headers = (typeof common_headers !== 'undefined' && common_headers) ? Object.assign({}, common_headers) : {};
-        headers['Content-Type'] = 'application/json';
-        fetch(base + '/root_shell', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ command: cmd, timeout: 5000 }),
-          keepalive: true
-        }).catch(() => {});
-      } catch (e) {}
-    }
+    hw.lastDims = new Array(AW_DIM_COUNT).fill(0);
+    sendRootShellKeepalive(cmd);
     updateHwLedUI();
     if (!silent) toast('已释放真机 LED 控制，恢复系统原状态', 'green');
   }
 
   function pushHwLed(leds, force) {
-    if (!hw.acquired || hw.busy || !cfg.hwLed) return;
+    if (!hw.acquired || hw.busy || !cfg.hwLed || hw.calRunning) return;
     const now = Date.now();
-    if (!force && now - hw.lastSentAt < 60) return; // 约 16fps，真机实测单次 ~26ms
+    const minGap = hw.mode === 'i2c' ? 90 : 60;
+    if (!force && now - hw.lastSentAt < minGap) return;
+    const dims = hw.mode === 'i2c' ? computeAwDims(leds) : null;
     const cmd = buildHwCommand(leds);
-    if (cmd === hw.lastCmd && !force) return;
+    if (!cmd || (cmd === hw.lastCmd && !force)) return;
     hw.lastSentAt = now;
     hw.lastCmd = cmd;
     hw.busy = true;
-    callRootShell(cmd, 5000).then((res) => {
+    callRootShell(cmd, 6000).then((res) => {
       if (res.ok) {
         hw.failCount = 0;
         hw.error = '';
+        if (dims) hw.lastDims = dims;
       } else {
         hw.failCount++;
         hw.error = '下发失败：' + res.error;
@@ -2218,33 +3315,163 @@
     }).catch(() => {}).finally(() => { hw.busy = false; });
   }
 
+  // 逐通道扫光校准：依次单独点亮 AW9523B 0x20–0x2F，便于确认每颗 LED 对应哪一路
+  function stopHwCalibration(restore) {
+    if (hw.calTimer) { clearTimeout(hw.calTimer); hw.calTimer = 0; }
+    const wasRunning = hw.calRunning;
+    hw.calRunning = false;
+    hw.calStep = -1;
+    if (wasRunning && restore) {
+      const savedI2c = hw.savedI2c;
+      const savedSysfs = hw.saved;
+      hw.acquired = false;
+      hw.mode = null;
+      hw.saved = null;
+      hw.savedI2c = null;
+      hw.lastDims = new Array(AW_DIM_COUNT).fill(0);
+      let cmd = '';
+      if (savedI2c) {
+        cmd = 'i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE0 + ' 0x' + savedI2c.mode0.toString(16).padStart(2, '0') + ' b; ' +
+          'i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE1 + ' 0x' + savedI2c.mode1.toString(16).padStart(2, '0') + ' b; ' +
+          savedI2c.dims.map((v, ch) => 'i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + awDimReg(ch) + ' 0x' + v.toString(16).padStart(2, '0') + ' b').join('; ');
+      }
+      if (savedSysfs) {
+        Object.keys(savedSysfs).forEach((name) => {
+          const s = savedSysfs[name], p = '/sys/class/leds/' + name;
+          if (s.trigger && s.trigger !== 'none') cmd += '; echo ' + s.trigger + ' > ' + p + '/trigger';
+          cmd += '; echo ' + Number(s.brightness || 0) + ' > ' + p + '/brightness';
+        });
+      }
+      sendRootShellKeepalive(cmd);
+      cfg.hwLed = !!hw.calPrevLedOn;
+      saveConfig();
+      if (modalOpen) syncControls();
+    }
+    updateHwLedUI();
+  }
+
+  function calStepNext() {
+    if (!hw.calRunning) return;
+    hw.calStep++;
+    if (hw.calStep >= AW_DIM_COUNT) {
+      toast('扫光校准完成：请按亮起顺序填写 6 颗 LED 的通道映射', 'green');
+      stopHwCalibration(true);
+      return;
+    }
+    const dims = new Array(AW_DIM_COUNT).fill(0);
+    dims[hw.calStep] = cfg.hwDimMax;
+    const cmd = dims.map((v, ch) =>
+      'i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + awDimReg(ch) + ' 0x' + v.toString(16).padStart(2, '0') + ' b'
+    ).join('; ');
+    callRootShell(cmd, 8000).then((res) => {
+      if (!res.ok) {
+        hw.error = '校准下发失败：' + res.error;
+        stopHwCalibration(true);
+        toast(hw.error, 'red');
+        return;
+      }
+      hw.lastDims = dims;
+      updateHwLedUI();
+      hw.calTimer = setTimeout(calStepNext, 1100);
+    });
+  }
+
+  async function startHwCalibration() {
+    if (hw.calRunning) return;
+    if (hw.busy && !await waitHwIdle(2000)) return;
+    hw.calPrevLedOn = cfg.hwLed !== false;
+    if (cfg.hwLed) {
+      cfg.hwLed = false;
+      saveConfig();
+    }
+    releaseHwLed(true);
+    if (!hw.probed) {
+      const ok = await probeHwLed(true);
+      if (!ok) { toast(hw.error || '探测失败', 'red'); return; }
+    }
+    if (!hw.i2cAvailable) {
+      toast('当前设备未探测到 AW9523B，无法逐通道校准', 'red');
+      return;
+    }
+    hw.busy = true;
+    try {
+      const aw = await callRootShell(
+        'echo "AW_MODE0=$(i2cget -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE0 + ')"; ' +
+        'echo "AW_MODE1=$(i2cget -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE1 + ')"; ' +
+        'echo -n "AW_DIMS="; for r in $(seq 32 47); do i2cget -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' $r; done; echo',
+        10000
+      );
+      if (!aw.ok) throw new Error(aw.error);
+      hw.savedI2c = parseAwProbe(aw.content);
+      const sys = saveSysfsChannels();
+      hw.saved = sys.saved;
+      const init = sys.cmds.concat([
+        'i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE0 + ' 0x00 b',
+        'i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + AW_REG_MODE1 + ' 0x00 b'
+      ]);
+      for (let ch = 0; ch < AW_DIM_COUNT; ch++) {
+        init.push('i2cset -fy ' + AW_I2C_BUS + ' ' + AW_I2C_ADDR + ' ' + awDimReg(ch) + ' 0x00 b');
+      }
+      const res = await callRootShell(init.join('; '), 12000);
+      if (!res.ok) throw new Error(res.error);
+      hw.calRunning = true;
+      hw.calStep = -1;
+      hw.lastDims = new Array(AW_DIM_COUNT).fill(0);
+      updateHwLedUI();
+      toast('开始逐通道扫光（0–15，每路约 1.1 秒），请观察对应灯珠', 'green');
+      calStepNext();
+    } catch (e) {
+      hw.error = '校准启动失败：' + (e && e.message ? e.message : '未知错误');
+      stopHwCalibration(true);
+      toast(hw.error, 'red');
+    } finally {
+      hw.busy = false;
+    }
+  }
+
   function updateHwLedUI() {
     const desc = document.getElementById('v50led-hw-desc');
     const btn = document.getElementById('v50led-hw-btn');
     const map = document.getElementById('v50led-hw-map');
+    const cal = document.getElementById('v50led-hw-cal');
     const badges = [document.getElementById('v50led-hw-badge'), document.getElementById('v50led-ext-hw-badge')];
     if (desc) {
-      if (hw.acquired) {
-        desc.textContent = '已接管真机 LED（' + hw.channels.length + ' 个物理通道，约 15fps 实时下发）';
+      if (hw.calRunning) {
+        desc.textContent = '扫光校准中：当前点亮通道 ' + hw.calStep + '（0x' + (AW_DIM_FIRST + hw.calStep).toString(16) + '）';
+      } else if (hw.acquired) {
+        desc.textContent = hw.mode === 'i2c'
+          ? 'AW9523B 16 路独立通道已接管，6 颗 LED 逐颗独立亮灭（差量下发）'
+          : '已接管真机 LED（' + hw.channels.length + ' 个 sysfs 分组通道，约 15fps）';
       } else if (hw.error) {
         desc.textContent = hw.error;
+      } else if (hw.probed && hw.i2cAvailable) {
+        desc.textContent = '已探测到 AW9523B 16 路独立通道，尚未接管';
       } else if (hw.probed && hw.channels.length) {
-        desc.textContent = '已探测到 ' + hw.channels.length + ' 个通道，尚未接管';
+        desc.textContent = '已探测到 ' + hw.channels.length + ' 个分组通道，尚未接管';
       } else {
-        desc.textContent = '点击「探测并接管」让真机 LED 跟随灯效 / 网速 / 信号变化';
+        desc.textContent = '点击「探测并接管」让 6 颗真机 LED 逐颗跟随灯效 / 网速 / 信号变化';
       }
       desc.classList.toggle('is-error', !!hw.error && !hw.acquired);
     }
     if (btn) {
-      btn.textContent = hw.acquired ? '释放真机 LED' : '探测并接管真机 LED';
+      btn.textContent = hw.calRunning ? '停止校准' : (hw.acquired ? '释放真机 LED' : '探测并接管真机 LED');
     }
     if (map) {
-      map.textContent = hw.channels.length ? ('通道：' + hw.channels.map((c) => c.name).join(' · ')) : '通道：未探测';
+      map.textContent = hw.i2cAvailable
+        ? 'LED 映射：' + normalizeHwChannelMap(cfg.hwChannelMap).map((g, i) => 'L' + (i + 1) + '=[' + g.join(',') + ']').join(' ')
+        : (hw.channels.length ? ('sysfs：' + hw.channels.map((c) => c.name).join(' · ')) : '通道：未探测');
+    }
+    if (cal) {
+      cal.textContent = hw.calRunning
+        ? ('正在点亮通道 ' + hw.calStep + ' / 15（0x' + (AW_DIM_FIRST + hw.calStep).toString(16) + '），记下对应第几颗 LED')
+        : '真机实测 16 路 = 6 白 + 5 红 + 5 蓝（无绿色芯片，绿色以白光近似）；可随时用「逐通道扫光校准」复核';
     }
     badges.forEach((badge) => {
       if (!badge) return;
-      badge.textContent = hw.acquired ? '真机 LED 已接管' : '虚拟灯带';
-      badge.classList.toggle('is-on', hw.acquired);
+      badge.textContent = hw.calRunning ? '扫光校准中' : (hw.acquired
+        ? (hw.mode === 'i2c' ? '真机 LED 逐颗独立' : '真机 LED 已接管')
+        : '虚拟灯带');
+      badge.classList.toggle('is-on', hw.acquired || hw.calRunning);
     });
   }
 
@@ -2316,7 +3543,7 @@
     // 兜底：页面结构异常时先以左下角胶囊入口呈现，等原生列表出现后再归位
     if (btn.parentElement !== document.body) {
       btn.classList.add('v50led-fab');
-      document.body.appendChild(btn);
+      getPortal().appendChild(btn);
     }
   }
 
@@ -2520,6 +3747,7 @@
     const light = document.documentElement.classList.contains('kn-theme-light');
     if (widget) widget.classList.toggle('v50led-light', light);
     if (modal) modal.classList.toggle('v50led-light', light);
+    if (ledPopup.el) ledPopup.el.classList.toggle('is-light', light);
   }
 
   function syncBeautifierIntegration() {
@@ -2549,33 +3777,113 @@
       wPowerBtn.setAttribute('aria-pressed', cfg.ledOn ? 'true' : 'false');
     }
     if (previewLabelEl) previewLabelEl.textContent = runtime.label;
-    if (previewHintEl) previewHintEl.textContent = !cfg.ledOn ? '已关闭' : (needsData() ? (runtime.available ? '实时数据' : '等待数据…') : '实时预览');
+    if (previewHintEl) {
+      let hint;
+      if (!cfg.ledOn) hint = '已关闭';
+      else if ((cfg.content === 'effect' && cfg.effect === 'temp') || cfg.content === 'temp') {
+        hint = thermal.temp === null ? '等待温度…' : ('温控 ' + thermal.temp.toFixed(1) + '℃');
+      } else hint = needsData() ? (runtime.available ? '实时数据' : '等待数据…') : '实时预览';
+      if (previewHintEl.textContent !== hint) previewHintEl.textContent = hint;
+    }
+    updateThermalUI();
     updateExtPanel();
+  }
+
+  // 统一节拍：前台渲染预览 + 刷新标签；真机 LED 不受页面可见性影响，始终按灯效下发
+  function tick(ts) {
+    const t = (typeof ts === 'number' ? ts : performance.now()) / 1000;
+    if (document.hidden) {
+      computeRuntime(); // 后台只算数据（网速 / 信号 / 温度 → 进度条），不碰 DOM
+    } else {
+      if (isWidgetVisible() && widgetCanvas) renderStrip(widgetCanvas, t);
+      if (modalOpen && previewCanvas) renderStrip(previewCanvas, t);
+      if (extCanvas && extCanvas.isConnected && extCanvas.clientWidth > 2) renderStrip(extCanvas, t);
+    }
+    if (hw.acquired && cfg.hwLed) pushHwLed(computeLeds(t), false);
+    if (!document.hidden && ts - lastLabelAt > 180) {
+      lastLabelAt = ts;
+      updateLabels();
+    }
   }
 
   function loop(ts) {
     rafId = requestAnimationFrame(loop);
+    const now = Date.now();
+    const gap = now - lastTickAt;
+    lastTickAt = now;
+    // rAF 恢复（回到前台）→ 停掉后台节拍器
+    if (bg.started && !document.hidden && gap < 200) stopBgTicker();
     if (ts - lastFrame < 30) return; // 约 33fps，降低设备负载
     lastFrame = ts;
-    if (document.hidden) return;
+    tick(ts);
+  }
 
-    const t = ts / 1000;
-    if (isWidgetVisible() && widgetCanvas) renderStrip(widgetCanvas, t);
-    if (modalOpen && previewCanvas) renderStrip(previewCanvas, t);
-    if (extCanvas && extCanvas.isConnected && extCanvas.clientWidth > 2) renderStrip(extCanvas, t);
-    if (hw.acquired && cfg.hwLed) pushHwLed(computeLeds(t), false);
-
-    if (ts - lastLabelAt > 180) {
-      lastLabelAt = ts;
-      updateLabels();
+  // ---------- 后台保活（v2.2.1）----------
+  // 页面隐藏 / 最小化 / 锁屏 / 窗口被遮挡时浏览器会暂停 rAF，主线程定时器也会被节流。
+  // 这里用 Worker 节拍器（独立线程，受节流影响小）继续按 ~90ms 推进灯效并每秒拉一次数据；
+  // Worker 被 CSP 拦截时退回主线程 setTimeout 链（后台最低约 1s 一跳，灯效仍在推进）。
+  function bgBeat(fromWorker) {
+    if (!bg.started) return;
+    const now = Date.now();
+    if (!document.hidden && now - lastTickAt < 150) return; // rAF 还在正常跑（前台），不重复驱动
+    if (!fromWorker && now - bg.lastBeat < 400) return; // Worker 正常时主线程兜底不重复触发
+    bg.lastBeat = now;
+    tick(performance.now());
+    if (now - bg.lastPoll >= 1000) {
+      bg.lastPoll = now;
+      poll();
+      pollThermal(false);
     }
+  }
+
+  function startBgTicker() {
+    if (bg.started) return;
+    bg.started = true;
+    bg.lastBeat = 0;
+    bg.lastPoll = Date.now();
+    try {
+      const src = 'var id=0;onmessage=function(e){var d=e.data||{};if(d.cmd==="start"){clearInterval(id);id=setInterval(function(){postMessage(1);},d.ms||90);}else{clearInterval(id);}};';
+      bg.workerUrl = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+      bg.worker = new Worker(bg.workerUrl);
+      bg.worker.onmessage = function () { bgBeat(true); };
+      bg.worker.postMessage({ cmd: 'start', ms: 90 });
+    } catch (e) { bg.worker = null; }
+    const chain = () => {
+      if (!bg.started) { bg.fallbackTimer = 0; return; }
+      bg.fallbackTimer = setTimeout(() => { bgBeat(false); chain(); }, 250);
+    };
+    chain();
+  }
+
+  function stopBgTicker() {
+    if (!bg.started) return;
+    bg.started = false;
+    if (bg.fallbackTimer) { clearTimeout(bg.fallbackTimer); bg.fallbackTimer = 0; }
+    if (bg.worker) {
+      try { bg.worker.postMessage({ cmd: 'stop' }); bg.worker.terminate(); } catch (e) {}
+      bg.worker = null;
+    }
+    if (bg.workerUrl) { try { URL.revokeObjectURL(bg.workerUrl); } catch (e) {} bg.workerUrl = ''; }
+  }
+
+  // 看门狗：rAF 停摆（隐藏 / 遮挡 / 被浏览器冻结）超过 350ms 就拉起后台节拍器
+  function bgWatchdog() {
+    if (!bg.started && Date.now() - lastTickAt > 350) startBgTicker();
   }
 
   // ============================================================
   // 14. 启动 / 销毁
   // ============================================================
   const onKeyDown = (e) => {
-    if (e.key === 'Escape' && modalOpen) closeModal();
+    if (e.key !== 'Escape') return;
+    if (ledPopup.idx >= 0) { closeLedPopup(); return; }
+    if (modalOpen) closeModal();
+  };
+  const onDocMouseDown = (e) => {
+    if (ledPopup.idx < 0 || !ledPopup.el) return;
+    const t = e.target;
+    if (t instanceof Element && (ledPopup.el.contains(t) || t === previewCanvas || t === widgetCanvas)) return;
+    closeLedPopup();
   };
   const onResize = () => {
     if (isWidgetVisible()) placeWidget();
@@ -2587,6 +3895,19 @@
       setTimeout(ensureExtPanel, 60);
     }
   };
+  // 离开页面 / 切后台：立刻把配置落盘（覆盖 120ms 防抖窗口），并拉起后台节拍器让灯效继续跑
+  const onVisibilityChange = () => {
+    if (document.hidden) {
+      persistNow();
+      startBgTicker();
+    } else {
+      lastFrame = 0;
+      lastTickAt = Date.now();
+      tick(performance.now());
+      poll();
+    }
+  };
+  const onPageHide = () => { persistNow(); };
 
   function start() {
     injectStyle();
@@ -2600,10 +3921,17 @@
 
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('click', onDocClick, true);
+    document.addEventListener('mousedown', onDocMouseDown, true);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('resize', onResize);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
 
-    pollTimer = setInterval(() => { syncBeautifierIntegration(); poll(); }, 1000);
+    pollTimer = setInterval(() => { syncBeautifierIntegration(); poll(); pollThermal(false); }, 1000);
+    bgWatchdogTimer = setInterval(bgWatchdog, 500);
+    lastTickAt = Date.now();
     poll();
+    pollThermal(true);
     rafId = requestAnimationFrame(loop);
     if (cfg.hwLed) {
       setTimeout(() => {
@@ -2615,17 +3943,27 @@
   }
 
   function destroy() {
+    persistNow();
+    stopBgTicker();
+    stopHwCalibration(true);
     releaseHwLed(true);
     cancelAnimationFrame(rafId);
     clearInterval(pollTimer);
+    clearInterval(bgWatchdogTimer);
     clearTimeout(saveTimer);
     document.removeEventListener('keydown', onKeyDown);
     document.removeEventListener('click', onDocClick, true);
+    document.removeEventListener('mousedown', onDocMouseDown, true);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('resize', onResize);
-    [WIDGET_ID, MODAL_ID, STYLE_ID, MAIN_BTN_ID, EXT_PANEL_ID].forEach((id) => {
+    window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('beforeunload', onPageHide);
+    closeLedPopup();
+    [WIDGET_ID, MODAL_ID, STYLE_ID, MAIN_BTN_ID, EXT_PANEL_ID, 'v50led-led-popup', PORTAL_ID].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.remove();
     });
+    ledPopup.el = null; ledPopup.wheel = null; ledPopup.idx = -1;
     panelEl = null; extCanvas = null; extStatusEl = null; extWidgetBtn = null; extToggleBtn = null; extPowerBtn = null; extPowerLabel = null;
     if (window.V50LED) { try { delete window.V50LED; } catch (e) { window.V50LED = undefined; } }
   }
@@ -2653,26 +3991,112 @@
         }
       });
       cfg.ledCount = LED_COUNT;
+      cfg.hwChannelMap = normalizeHwChannelMap(cfg.hwChannelMap);
+      cfg.hwDimMax = clamp(Number(cfg.hwDimMax) || DEFAULTS.hwDimMax, 32, 255);
+      cfg.leds = normalizeLeds(cfg.leds);
+      cfg.maskL5 = cfg.maskL5 !== false;
+      cfg.tempControl = cfg.tempControl !== false;
+      cfg.tempLow = clamp(Number(cfg.tempLow) || DEFAULTS.tempLow, 20, 90);
+      cfg.tempHigh = clamp(Number(cfg.tempHigh) || DEFAULTS.tempHigh, cfg.tempLow + 1, 110);
+      cfg.tempColorLow = safeHex(cfg.tempColorLow, DEFAULTS.tempColorLow);
+      cfg.tempColorMid = safeHex(cfg.tempColorMid, DEFAULTS.tempColorMid);
+      cfg.tempColorHigh = safeHex(cfg.tempColorHigh, DEFAULTS.tempColorHigh);
+      cfg.tempBlink = cfg.tempBlink !== false;
+      cfg.tempBlinkSec = clamp(Number(cfg.tempBlinkSec) || DEFAULTS.tempBlinkSec, 0.15, 3);
+      cfg.tempPollSec = clamp(Number(cfg.tempPollSec) || DEFAULTS.tempPollSec, 2, 60);
+      cfg.tempMaxRange = clamp(Number(cfg.tempMaxRange) || DEFAULTS.tempMaxRange, 40, 120);
+      evalThermal();
+      hw.lastCmd = '';
       persistNow();
       applyWidgetStyle();
       syncControls();
       refreshBadges();
+      updateThermalUI();
       updateLabels();
       if (cfg.ledOn) poll();
     },
     refresh: poll,
+    // v2.2.1：后台保活 / 配置落盘诊断
+    getRuntimeStatus() {
+      return {
+        version: VERSION,
+        hidden: !!document.hidden,
+        bgTicker: bg.started,
+        lastTickAt: lastTickAt,
+        lastBeat: bg.lastBeat,
+        hwAcquired: !!hw.acquired,
+        hwLastSentAt: hw.lastSentAt,
+        hwLastCmd: hw.lastCmd,
+        ledOn: !!cfg.ledOn
+      };
+    },
+    refreshTemp() { return pollThermal(true); },
+    getThermalStatus() {
+      return {
+        temp: thermal.temp,
+        zones: thermal.zones.map((z) => ({ type: z.type, temp: z.temp })),
+        level: thermal.level,
+        color: thermalColor(),
+        source: thermal.source,
+        error: thermal.error,
+        lastAt: thermal.lastAt,
+        control: !!cfg.tempControl,
+        low: cfg.tempLow,
+        high: cfg.tempHigh,
+        blink: !!cfg.tempBlink,
+        blinkSec: cfg.tempBlinkSec,
+        colors: { low: cfg.tempColorLow, mid: cfg.tempColorMid, high: cfg.tempColorHigh }
+      };
+    },
+    setLed(index, patch) {
+      setLedItem(Number(index), patch || {});
+      return normalizeLeds(cfg.leds);
+    },
+    setLeds(list) {
+      cfg.leds = normalizeLeds(list);
+      ensureManualMode();
+      afterChange();
+      return normalizeLeds(cfg.leds);
+    },
+    getLeds() { return normalizeLeds(cfg.leds); },
+    getFrame() {
+      return computeLeds(nowSec()).map((l) => ({ c: l.c.slice(), a: l.a, masked: !!l.masked }));
+    },
     probeHwLed() { return probeHwLed(false); },
     acquireHwLed() { return acquireHwLed(false); },
     releaseHwLed() { releaseHwLed(false); },
     getHwLedStatus() {
       return {
         backend: hw.backend,
+        mode: hw.mode,
         probed: hw.probed,
+        i2cAvailable: hw.i2cAvailable,
         acquired: hw.acquired,
+        calibrating: hw.calRunning,
         channels: hw.channels.map((c) => c.name),
+        channelMap: normalizeHwChannelMap(cfg.hwChannelMap),
+        dimMax: cfg.hwDimMax,
+        lastCmd: hw.lastCmd.slice(0, 240),
+        busy: hw.busy,
+        failCount: hw.failCount,
         error: hw.error
       };
     },
+    setHwChannelMap(map) {
+      cfg.hwChannelMap = normalizeHwChannelMap(map);
+      cfg.hwBackend = 'i2c';
+      hw.lastCmd = '';
+      persistNow();
+      if (modalOpen) syncControls();
+      updateHwLedUI();
+      if (hw.acquired) {
+        releaseHwLed(true);
+        if (cfg.hwLed) acquireHwLed(true);
+      }
+      return normalizeHwChannelMap(cfg.hwChannelMap);
+    },
+    startHwCalibration() { return startHwCalibration(); },
+    stopHwCalibration() { stopHwCalibration(true); },
     destroy
   };
 
