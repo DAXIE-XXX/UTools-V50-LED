@@ -151,6 +151,37 @@ async function postData(cookie, data) {
 
 var common_headers = { referer: '/api/index.html', host: '/api', origin: '/api', authorization: null };
 
+/* 模拟 UFI-TOOLS 的 root shell（仅本地预览，不控制真实硬件） */
+window.__MOCK__.ledChannels = {
+  'red': { max: 120, brightness: 0, trigger: 'none' },
+  'green': { max: 80, brightness: 0, trigger: 'none' },
+  'blue': { max: 120, brightness: 0, trigger: 'none' },
+  'aw_led': { max: 120, brightness: 0, trigger: 'none' },
+  'sc27xx:red': { max: 255, brightness: 0, trigger: 'pattern' },
+  'sc27xx:green': { max: 255, brightness: 255, trigger: 'none' },
+  'sc27xx:blue': { max: 255, brightness: 0, trigger: 'pattern' }
+};
+async function runShellWithRoot(cmd) {
+  await new Promise(function (r) { setTimeout(r, 20); });
+  var m = window.__MOCK__.ledChannels;
+  var lines = [];
+  if (String(cmd || '').indexOf('/sys/class/leds/*') !== -1) {
+    Object.keys(m).forEach(function (n) {
+      var c = m[n];
+      lines.push(n + '|' + c.max + '|' + c.brightness + '|' + (c.trigger === 'none' ? '[none]' : 'none [' + c.trigger + ']'));
+    });
+    return { success: true, content: lines.join('\n') };
+  }
+  String(cmd || '').split(';').forEach(function (part) {
+    var w = part.trim().match(/^echo\s+(\d+)\s+>\s+\/sys\/class\/leds\/([a-zA-Z0-9:_.-]+)\/(brightness|trigger)$/);
+    if (!w) return;
+    var c = m[w[2]];
+    if (!c) return;
+    if (w[3] === 'brightness') c.brightness = Number(w[1]); else c.trigger = w[1];
+  });
+  return { success: true, content: '' };
+}
+
 /* 刷新 mock 概览卡片 */
 setInterval(function () {
   var s = mockSnapshot();
@@ -178,7 +209,7 @@ window.addEventListener('unhandledrejection', function (e) {
   box.textContent += '[PROMISE] ' + (e.reason && e.reason.message ? e.reason.message : e.reason) + '\n';
 });
 </script>
-<script src="./V50-LED_v1.3.0.js"></script>
+<script src="./V50-LED_v2.0.0.js"></script>
 <script>
 /* 预览控制：?open=1 打开面板；?tab=content|settings 切页；?hide=1 隐藏灯条 */
 (function () {

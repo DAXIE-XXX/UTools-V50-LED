@@ -1,17 +1,21 @@
 //<script>
 /**
- * V50-LED · UFI-TOOLS 虚拟 LED 灯效控制台
+ * V50-LED · UFI-TOOLS 真机 LED 灯效控制台
  * ------------------------------------------------------------------
- * 版本: 1.3.0
- * 适配: 中兴 V50 + UFI-TOOLS v4.x
+ * 版本: 2.0.0
+ * 适配: 中兴 V50 + UFI-TOOLS v4.x（需开启高级功能 / root shell 方可接管真机 LED）
  *
  * 功能（对应《功能要求.md》）:
  *   1. 自定义 LED 灯的状态：颜色、亮度、常亮 / 呼吸 / 闪烁 / 跑马灯 / 流水灯 /
  *      彩虹流光 / 警灯 / 流星（按 V50 硬件灯板固定 6 颗 LED 渲染）
  *   2. 自定义 LED 展示内容：实时网速、信号质量、时间进度等数据进度条，
  *      进度渐变色、未填充底色均可自定义
- *   3. 悬浮灯条（可拖动、记忆位置）+ 控制面板 + 设备物理指示灯开关
- *   4. LED 总开关：悬浮灯条 / 「扩展」面板 / 控制台三处快捷开关灯带（状态持久化）
+ *   3. 真机 LED 硬件驱动：经 /api/root_shell 探测并接管
+ *      /sys/class/leds/{red,green,blue,aw_led,sc27xx:red,sc27xx:green,sc27xx:blue}，
+ *      将 6 颗 LED 的灯效 / 进度条 / 颜色实时下发到设备物理 LED（约 15fps）；
+ *      接管前保存、释放时恢复原亮度与 trigger；root shell 不可用时自动降级为虚拟灯带
+ *   4. 悬浮灯条（可拖动、记忆位置）+ 控制面板 + 设备物理指示灯开关
+ *   5. LED 总开关：悬浮灯条 / 「扩展」面板 / 控制台三处快捷开关灯带（状态持久化）
  *
  * 双模式兼容:
  *   - 单独安装（仅 UFI-TOOLS）：自动把入口按钮追加到原生「功能列表」，悬浮灯条直接可用
@@ -28,7 +32,7 @@
   // ============================================================
   // 0. 常量 / 防重复挂载
   // ============================================================
-  const VERSION = '1.3.0';
+  const VERSION = '2.0.0';
   const CONFIG_KEY = 'v50led_config_v1';
   const STYLE_ID = 'v50led-style';
   const WIDGET_ID = 'v50led-widget';
@@ -70,6 +74,7 @@
     progressColor2: '#6366f1',
     trackColor: '#1e293b',
     panelCollapsed: false,
+    hwLed: true,
     widget: { x: null, y: null, size: 'md', showLabel: true, opacity: 1 }
   };
 
@@ -224,6 +229,21 @@
   let pollBusy = false;
 
   const indicatorState = { supported: null, on: null, busy: false };
+
+  // 真机 LED 硬件通道状态（由 /api/root_shell 驱动 /sys/class/leds）
+  const hw = {
+    backend: null,        // 'root' | 'user' | null
+    probed: false,
+    acquired: false,
+    busy: false,
+    channels: [],         // [{ name, path, max, brightness, trigger, color }]
+    saved: null,          // 接管前的原始状态，用于释放时恢复
+    lastCmd: '',
+    lastSentAt: 0,
+    failCount: 0,
+    error: '',
+    fps: 0
+  };
 
   // DOM 引用
   let widget = null, widgetCanvas = null, wLabelEl = null, wModeEl = null, liveDot = null, wPowerBtn = null;
@@ -921,6 +941,13 @@
       }
       .v50led-device-name { font-size: 13px; font-weight: 700; }
       .v50led-device-desc { font-size: 11px; color: var(--v50-muted); margin-top: 4px; line-height: 1.4; }
+      .v50led-device-desc.is-error { color: #fca5a5; }
+      .v50led-hw-tag {
+        display: inline-flex; align-items: center; margin-left: 6px; padding: 2px 7px;
+        border-radius: 999px; font-size: 10px; font-weight: 700; vertical-align: middle;
+        background: rgba(148, 163, 184, 0.16); color: #cbd5e1;
+      }
+      .v50led-hw-tag.is-on { background: rgba(34, 211, 238, 0.18); color: #67e8f9; }
       .v50led-tip { font-size: 11px; color: rgba(226, 234, 246, 0.42); line-height: 1.6; margin-top: 6px; }
       .v50led-inline-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 
@@ -1370,6 +1397,7 @@
     applyWidgetStyle();
     syncControls();
     updateLabels();
+    pushHwLed(computeLeds(Date.now() / 1000), true);
     if (next) poll();
     if (!opts || !opts.silent) toast(next ? 'LED 已开启' : 'LED 已关闭', 'green');
   }
@@ -1569,6 +1597,21 @@
             '</div>' +
             '<div class="v50led-tip">按住灯条标题栏可拖动到任意位置，位置会自动记忆；双击标题栏也可打开本面板。</div>' +
 
+            '<div class="v50led-sec-title">真机 LED 硬件控制</div>' +
+            '<div class="v50led-device-card">' +
+              '<div style="min-width:0">' +
+                '<div class="v50led-device-name">V50 物理 LED 灯效 <span class="v50led-hw-tag" id="v50led-hw-badge">虚拟灯带</span></div>' +
+                '<div class="v50led-device-desc" id="v50led-hw-desc">点击「探测并接管」让真机 LED 跟随灯效 / 网速 / 信号变化</div>' +
+                '<div class="v50led-device-desc" id="v50led-hw-map">通道：未探测</div>' +
+              '</div>' +
+              '<button type="button" class="v50led-btn v50led-btn-ghost" data-act="probe-hw-led" id="v50led-hw-btn">探测并接管真机 LED</button>' +
+            '</div>' +
+            '<div class="v50led-row">' +
+              '<div class="v50led-row-label">真机 LED 接管</div>' +
+              '<label class="v50led-switch"><input type="checkbox" data-bind="hwLed" aria-label="真机 LED 接管"><span></span></label>' +
+            '</div>' +
+            '<div class="v50led-tip">需 UFI-TOOLS「高级功能」root shell 支持；接管期间灯效 / 进度条 / 颜色实时下发到 /sys/class/leds（约 15fps），释放后恢复系统指示灯原亮度与 trigger。</div>' +
+
             '<div class="v50led-sec-title">设备物理指示灯</div>' +
             '<div class="v50led-device-card">' +
               '<div style="min-width:0">' +
@@ -1577,7 +1620,7 @@
               '</div>' +
               '<button type="button" class="v50led-btn v50led-btn-ghost" data-act="toggle-indicator" id="v50led-indicator-btn">切换</button>' +
             '</div>' +
-            '<div class="v50led-tip">该开关直接控制设备硬件指示灯（INDICATOR_LIGHT_SETTING），与虚拟灯带相互独立。</div>' +
+            '<div class="v50led-tip">该开关走官方接口 INDICATOR_LIGHT_SETTING（整体开 / 关）；接管真机 LED 期间由上方硬件驱动直接控制各通道，建议先释放接管再使用此开关。</div>' +
 
             '<div class="v50led-sec-title">数据</div>' +
             '<div class="v50led-row">' +
@@ -1703,6 +1746,15 @@
       return;
     }
     if (act === 'toggle-indicator') { toggleIndicator(); return; }
+    if (act === 'probe-hw-led') {
+      if (hw.acquired) releaseHwLed(false);
+      else acquireHwLed(false);
+      return;
+    }
+    if (act === 'refresh-hw-led') {
+      probeHwLed(false).then((ok) => { if (ok && cfg.hwLed) acquireHwLed(true); });
+      return;
+    }
   }
 
   function resetConfig() {
@@ -1716,6 +1768,8 @@
     applyWidgetStyle();
     syncControls();
     refreshBadges();
+    if (cfg.hwLed) acquireHwLed(false);
+    else releaseHwLed(false);
     toast('已恢复默认配置', 'green');
   }
 
@@ -1733,6 +1787,11 @@
       case 'speedMax': cfg.speedMax = clamp(Number(el.value) || 100, 1, 5000); break;
       case 'showLabel': cfg.widget.showLabel = !!el.checked; break;
       case 'enabled': cfg.enabled = !!el.checked; break;
+      case 'hwLed':
+        cfg.hwLed = !!el.checked;
+        if (cfg.hwLed) acquireHwLed(false);
+        else releaseHwLed(false);
+        return;
       default: return;
     }
     saveConfig();
@@ -1798,7 +1857,8 @@
       speedMax: () => cfg.speedMax,
       showLabel: () => !!cfg.widget.showLabel,
       enabled: () => !!cfg.enabled,
-      ledOn: () => !!cfg.ledOn
+      ledOn: () => !!cfg.ledOn,
+      hwLed: () => !!cfg.hwLed
     };
     Array.prototype.slice.call(modal.querySelectorAll('[data-bind]')).forEach((el) => {
       const k = el.getAttribute('data-bind');
@@ -1912,6 +1972,280 @@
       indicatorState.busy = false;
       await refreshIndicator();
     }
+  }
+
+  // ============================================================
+  // 11.5 真机 LED 硬件驱动（/api/root_shell → /sys/class/leds）
+  //   - 探测 AW9523B (red/green/blue/aw_led) 与 SC27xx (sc27xx:red/green/blue)
+  //   - 6 个 RGB 通道映射 6 颗 LED，按颜色分量实时写 brightness
+  //   - 接管前保存原亮度与 trigger，释放时恢复，避免长期占用系统指示灯
+  // ============================================================
+  const HW_CHANNEL_ORDER = ['red', 'green', 'blue', 'sc27xx:red', 'sc27xx:green', 'sc27xx:blue', 'aw_led'];
+
+  function channelColorKey(name) {
+    const low = String(name || '').toLowerCase();
+    if (/(^|:)red$/.test(low)) return 'r';
+    if (/(^|:)green$/.test(low)) return 'g';
+    if (/(^|:)blue$/.test(low)) return 'b';
+    return 'sum';
+  }
+
+  function normTrigger(s) {
+    const t = String(s || '').trim().split(/\s+/)[0] || 'none';
+    return t.replace(/^\[|\]$/g, '') || 'none';
+  }
+
+  function extractShellResult(res) {
+    if (res && typeof res === 'object') {
+      if (res.content !== undefined) return String(res.content);
+      if (res.done !== undefined) return '';
+    }
+    return String(res == null ? '' : res);
+  }
+
+  async function callRootShell(cmd, timeout) {
+    syncAuth();
+    if (typeof runShellWithRoot === 'function') {
+      try {
+        const out = await runShellWithRoot(cmd, timeout || 10000);
+        if (out && out.success) return { ok: true, content: extractShellResult(out.content) };
+        return { ok: false, error: (out && out.content) || 'root shell 执行失败' };
+      } catch (e) {}
+    }
+    try {
+      const base = (typeof KANO_baseURL !== 'undefined' && KANO_baseURL) ? KANO_baseURL : '/api';
+      const headers = (typeof common_headers !== 'undefined' && common_headers) ? Object.assign({}, common_headers) : {};
+      headers['Content-Type'] = 'application/json';
+      const res = await fetch(base + '/root_shell', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ command: cmd, timeout: timeout || 10000 })
+      });
+      const json = await res.json();
+      if (json && json.error) return { ok: false, error: json.error };
+      return { ok: true, content: extractShellResult(json && json.result) };
+    } catch (e) {
+      return { ok: false, error: e && e.message ? e.message : '网络错误' };
+    }
+  }
+
+  function parseHwProbe(text) {
+    const out = [];
+    String(text || '').split('\n').forEach((line) => {
+      const p = line.trim().split('|');
+      if (p.length < 4) return;
+      const name = p[0], max = Number(p[1]), brightness = Number(p[2]);
+      if (!/^[a-zA-Z0-9:_.-]+$/.test(name) || !Number.isFinite(max) || max <= 0) return;
+      out.push({
+        name,
+        path: '/sys/class/leds/' + name,
+        max,
+        brightness: Number.isFinite(brightness) ? brightness : 0,
+        trigger: normTrigger(p[3]),
+        color: channelColorKey(name)
+      });
+    });
+    return out;
+  }
+
+  function probeCommand() {
+    return 'for p in /sys/class/leds/*; do n=${p##*/}; case "$n" in mmc*) continue;; esac; echo "$n|$(cat $p/max_brightness 2>/dev/null)|$(cat $p/brightness 2>/dev/null)|$(cat $p/trigger 2>/dev/null | sed "s/ .*//")"; done';
+  }
+
+  async function probeHwLed(silent) {
+    if (hw.busy) return false;
+    hw.busy = true;
+    try {
+      const res = await callRootShell(probeCommand(), 10000);
+      if (!res.ok) {
+        hw.backend = null;
+        hw.probed = true;
+        hw.error = '无法访问 root shell：' + res.error + '（请在 UFI-TOOLS 高级功能中开启 root shell）';
+        updateHwLedUI();
+        if (!silent) toast(hw.error, 'red');
+        return false;
+      }
+      hw.backend = 'root';
+      const list = parseHwProbe(res.content);
+      list.sort((a, b) => {
+        const ia = HW_CHANNEL_ORDER.indexOf(a.name), ib = HW_CHANNEL_ORDER.indexOf(b.name);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+      });
+      hw.channels = list.filter((ch) => ch.name !== 'aw_led').slice(0, LED_COUNT);
+      hw.enableChannel = list.find((ch) => ch.name === 'aw_led') || null;
+      hw.probed = true;
+      hw.error = hw.channels.length ? '' : '未发现可写的 LED 通道';
+      updateHwLedUI();
+      if (!silent) toast('探测到 ' + hw.channels.length + ' 个真机 LED 通道', hw.channels.length ? 'green' : 'red');
+      return hw.channels.length > 0;
+    } catch (e) {
+      hw.error = '探测失败：' + (e && e.message ? e.message : '未知错误');
+      hw.probed = true;
+      updateHwLedUI();
+      if (!silent) toast(hw.error, 'red');
+      return false;
+    } finally {
+      hw.busy = false;
+    }
+  }
+
+  function buildHwCommand(leds) {
+    const cmds = [];
+    hw.channels.forEach((ch, i) => {
+      const led = leds[i % leds.length] || { c: [0, 0, 0], a: 0 };
+      const a = clamp(Number(led.a) || 0, 0, 1) * clamp(Number(cfg.brightness) || 0, 0, 1);
+      const c = led.c || [0, 0, 0];
+      let factor;
+      if (ch.color === 'r') factor = c[0] / 255;
+      else if (ch.color === 'g') factor = c[1] / 255;
+      else if (ch.color === 'b') factor = c[2] / 255;
+      else factor = (c[0] + c[1] + c[2]) / 765;
+      const v = Math.round(clamp(a * factor, 0, 1) * ch.max);
+      cmds.push('echo ' + v + ' > ' + ch.path + '/brightness');
+    });
+    return cmds.join('; ');
+  }
+
+  function buildHwRestoreCommand() {
+    if (!hw.saved) return '';
+    const cmds = [];
+    Object.keys(hw.saved).forEach((name) => {
+      const s = hw.saved[name];
+      const p = '/sys/class/leds/' + name;
+      if (s.trigger && s.trigger !== 'none') cmds.push('echo ' + s.trigger + ' > ' + p + '/trigger');
+      cmds.push('echo ' + Number(s.brightness || 0) + ' > ' + p + '/brightness');
+    });
+    return cmds.join('; ');
+  }
+
+  async function acquireHwLed(silent) {
+    if (hw.busy) return false;
+    if (!hw.probed) {
+      const ok = await probeHwLed(true);
+      if (!ok) {
+        if (!silent) toast(hw.error || '真机 LED 探测失败', 'red');
+        return false;
+      }
+    }
+    if (!hw.channels.length) {
+      hw.error = '没有可接管的真机 LED 通道';
+      updateHwLedUI();
+      if (!silent) toast(hw.error, 'red');
+      return false;
+    }
+    hw.busy = true;
+    try {
+      const saved = {};
+      const cmds = [];
+      hw.channels.forEach((ch) => {
+        saved[ch.name] = { brightness: ch.brightness, trigger: ch.trigger };
+        if (ch.trigger !== 'none') cmds.push('echo none > ' + ch.path + '/trigger');
+        cmds.push('echo 0 > ' + ch.path + '/brightness');
+      });
+      if (hw.enableChannel) {
+        saved[hw.enableChannel.name] = { brightness: hw.enableChannel.brightness, trigger: hw.enableChannel.trigger };
+        if (hw.enableChannel.trigger !== 'none') cmds.push('echo none > ' + hw.enableChannel.path + '/trigger');
+        cmds.push('echo ' + hw.enableChannel.max + ' > ' + hw.enableChannel.path + '/brightness');
+      }
+      const res = await callRootShell(cmds.join('; '), 10000);
+      if (!res.ok) throw new Error(res.error);
+      hw.saved = saved;
+      hw.acquired = true;
+      hw.failCount = 0;
+      hw.lastCmd = '';
+      hw.error = '';
+      updateHwLedUI();
+      pushHwLed(computeLeds(Date.now() / 1000), true);
+      if (!silent) toast('已接管真机 LED（' + hw.channels.length + ' 通道）', 'green');
+      return true;
+    } catch (e) {
+      hw.error = '接管失败：' + (e && e.message ? e.message : '未知错误');
+      updateHwLedUI();
+      if (!silent) toast(hw.error, 'red');
+      return false;
+    } finally {
+      hw.busy = false;
+    }
+  }
+
+  function releaseHwLed(silent) {
+    if (!hw.acquired && !hw.saved) return;
+    const cmd = buildHwRestoreCommand();
+    hw.acquired = false;
+    hw.saved = null;
+    hw.lastCmd = '';
+    if (cmd) {
+      try {
+        const base = (typeof KANO_baseURL !== 'undefined' && KANO_baseURL) ? KANO_baseURL : '/api';
+        const headers = (typeof common_headers !== 'undefined' && common_headers) ? Object.assign({}, common_headers) : {};
+        headers['Content-Type'] = 'application/json';
+        fetch(base + '/root_shell', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ command: cmd, timeout: 5000 }),
+          keepalive: true
+        }).catch(() => {});
+      } catch (e) {}
+    }
+    updateHwLedUI();
+    if (!silent) toast('已释放真机 LED 控制，恢复系统原状态', 'green');
+  }
+
+  function pushHwLed(leds, force) {
+    if (!hw.acquired || hw.busy || !cfg.hwLed) return;
+    const now = Date.now();
+    if (!force && now - hw.lastSentAt < 60) return; // 约 16fps，真机实测单次 ~26ms
+    const cmd = buildHwCommand(leds);
+    if (cmd === hw.lastCmd && !force) return;
+    hw.lastSentAt = now;
+    hw.lastCmd = cmd;
+    hw.busy = true;
+    callRootShell(cmd, 5000).then((res) => {
+      if (res.ok) {
+        hw.failCount = 0;
+        hw.error = '';
+      } else {
+        hw.failCount++;
+        hw.error = '下发失败：' + res.error;
+        if (hw.failCount >= 3) {
+          releaseHwLed(true);
+          hw.error = '真机 LED 控制已断开：' + res.error;
+          updateHwLedUI();
+          toast('真机 LED 控制已断开，请重新接管', 'red');
+        }
+      }
+      updateHwLedUI();
+    }).catch(() => {}).finally(() => { hw.busy = false; });
+  }
+
+  function updateHwLedUI() {
+    const desc = document.getElementById('v50led-hw-desc');
+    const btn = document.getElementById('v50led-hw-btn');
+    const map = document.getElementById('v50led-hw-map');
+    const badges = [document.getElementById('v50led-hw-badge'), document.getElementById('v50led-ext-hw-badge')];
+    if (desc) {
+      if (hw.acquired) {
+        desc.textContent = '已接管真机 LED（' + hw.channels.length + ' 个物理通道，约 15fps 实时下发）';
+      } else if (hw.error) {
+        desc.textContent = hw.error;
+      } else if (hw.probed && hw.channels.length) {
+        desc.textContent = '已探测到 ' + hw.channels.length + ' 个通道，尚未接管';
+      } else {
+        desc.textContent = '点击「探测并接管」让真机 LED 跟随灯效 / 网速 / 信号变化';
+      }
+      desc.classList.toggle('is-error', !!hw.error && !hw.acquired);
+    }
+    if (btn) {
+      btn.textContent = hw.acquired ? '释放真机 LED' : '探测并接管真机 LED';
+    }
+    if (map) {
+      map.textContent = hw.channels.length ? ('通道：' + hw.channels.map((c) => c.name).join(' · ')) : '通道：未探测';
+    }
+    badges.forEach((badge) => {
+      if (!badge) return;
+      badge.textContent = hw.acquired ? '真机 LED 已接管' : '虚拟灯带';
+      badge.classList.toggle('is-on', hw.acquired);
+    });
   }
 
   // ============================================================
@@ -2071,6 +2405,7 @@
         '<span class="v50led-ext-badge">LED</span>' +
         '<span class="v50led-ext-title">V50-LED 灯带</span>' +
         '<span class="v50led-ext-status" id="v50led-ext-status">—</span>' +
+        '<span class="v50led-hw-tag" id="v50led-ext-hw-badge">虚拟灯带</span>' +
         '<span class="v50led-ext-spacer"></span>' +
         '<button type="button" class="v50led-ext-power is-on" data-ext-act="power" id="v50led-ext-power-btn" role="switch" aria-checked="true" title="LED 开关：点击关闭 LED">' +
           '<span class="v50led-ext-power-track"><span class="v50led-ext-power-knob"></span></span>' +
@@ -2228,6 +2563,7 @@
     if (isWidgetVisible() && widgetCanvas) renderStrip(widgetCanvas, t);
     if (modalOpen && previewCanvas) renderStrip(previewCanvas, t);
     if (extCanvas && extCanvas.isConnected && extCanvas.clientWidth > 2) renderStrip(extCanvas, t);
+    if (hw.acquired && cfg.hwLed) pushHwLed(computeLeds(t), false);
 
     if (ts - lastLabelAt > 180) {
       lastLabelAt = ts;
@@ -2260,6 +2596,7 @@
     applyWidgetStyle();
     syncControls();
     updateLabels();
+    updateHwLedUI();
 
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('click', onDocClick, true);
@@ -2268,11 +2605,17 @@
     pollTimer = setInterval(() => { syncBeautifierIntegration(); poll(); }, 1000);
     poll();
     rafId = requestAnimationFrame(loop);
+    if (cfg.hwLed) {
+      setTimeout(() => {
+        if (cfg.hwLed) probeHwLed(true).then((ok) => { if (ok && cfg.hwLed) acquireHwLed(true); });
+      }, 1200);
+    }
 
     console.log('[V50LED] v' + VERSION + ' 已加载');
   }
 
   function destroy() {
+    releaseHwLed(true);
     cancelAnimationFrame(rafId);
     clearInterval(pollTimer);
     clearTimeout(saveTimer);
@@ -2318,6 +2661,18 @@
       if (cfg.ledOn) poll();
     },
     refresh: poll,
+    probeHwLed() { return probeHwLed(false); },
+    acquireHwLed() { return acquireHwLed(false); },
+    releaseHwLed() { releaseHwLed(false); },
+    getHwLedStatus() {
+      return {
+        backend: hw.backend,
+        probed: hw.probed,
+        acquired: hw.acquired,
+        channels: hw.channels.map((c) => c.name),
+        error: hw.error
+      };
+    },
     destroy
   };
 
