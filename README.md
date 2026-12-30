@@ -1,6 +1,6 @@
 # V50-LED · UFI-TOOLS 真机 LED 灯效控制台
 
-面向 **中兴 V50 随身 WiFi + UFI-TOOLS** 的独立单文件插件：**真正驱动设备上的物理 LED**，同时提供网页灯带预览与完整控制面板；配合 [UFI-Tools](https://github.com/kanoqwq/UFI-TOOLS)（高级后台）使用。
+面向 **中兴 V50 随身 WiFi + UFI-TOOLS** 的独立单文件插件：**真正驱动设备上的物理 LED**，同时提供网页灯带预览与完整控制面板；配合 [UFI-Tools]([kanoqwq/UFI-TOOLS: A functional tools for z*e devices (F50 | U30 Air)](https://github.com/kanoqwq/UFI-TOOLS))（高级后台）使用。
 
 - **真机 LED 逐颗独立控制（v3.1.0）**：经 UFI-TOOLS `/api/root_shell` 直接访问 AW9523B（I2C bus 3，地址 `0x5b`）的 **16 路独立调光寄存器 `0x20`–`0x2F`**，按真机逐通道点灯实测的「通道 ↔ 灯珠 ↔ 颜色」表（6 白 + 5 红 + 5 蓝）驱动 6 颗可见 LED，跑马灯 / 流水灯 / 进度条**逐颗独立亮灭且颜色与实物一致**；内置**逐通道扫光校准**与自定义映射；接管前保存 AW9523B 寄存器与 sysfs 状态，释放时恢复（另保留 v2.0.0 `/sys/class/leds` 分组驱动作为兼容回退）
 - **逐颗自定义控制（v3.1.0）**：**点击预览灯带（或悬浮灯带）上的任意一颗 LED**，弹出 **HSV 圆形色盘 + 下方 R/G/B 数值输入框 + 亮度条/亮度数值输入框 + 该灯开关**，单独设置该颗灯的颜色 / 亮度 / 开关；修改任意一颗会自动切到「逐颗自定义」灯效，预览与真机同步；已去除旧版逐颗列表与「全部点亮 / 全部熄灭 / 全部白色」按钮；公开 API 提供 `V50LED.setLed(i, {...})` / `setLeds(list)` / `getLeds()`
@@ -16,6 +16,26 @@
   - **单独安装（仅 UFI-TOOLS）**：入口按钮自动追加到原生「功能列表」，悬浮灯条 + 控制面板直接可用
   - **配合 UTools-Beautifier（Web重构）**：入口按钮自动归入「扩展工具箱」，并在顶栏 **「扩展」分组** 内新增可 **收起 / 展开** 的「V50-LED 灯带」面板（实时灯带预览 + 常用快捷调节）；**不修改 Beautifier 首页**，面板与悬浮窗自动跟随日间 / 夜间主题；与两个插件的安装先后顺序无关
   - 本插件始终是独立文件，**手动粘贴安装**，不内嵌进 UTools-Beautifier-main
+
+![单独安装：原生功能列表入口 + 悬浮灯带](docs/screenshots/01-standalone-home.png)
+
+![控制台 · 灯效（流星模式）](docs/screenshots/02-console-effect.png)
+
+![控制台 · 显示内容（网速进度条）](docs/screenshots/03-console-speed.png)
+
+![配合 UTools-Beautifier：「扩展」分组可折叠面板（展开）](docs/screenshots/04-ext-panel-expanded.png)
+
+![配合 UTools-Beautifier：「扩展」分组面板（收起）](docs/screenshots/05-ext-panel-collapsed.png)
+
+![配合 UTools-Beautifier：浅色主题联动](docs/screenshots/06-light-theme.png)
+
+![真机 LED 硬件控制：已接管 6 个物理通道（v2.0.0）](docs/screenshots/07-real-device-hw.png)
+
+![控制台 · 真机 LED 逐颗独立控制（AW9523B 16 路映射 / 校准）](docs/screenshots/08-console-i2c.png)
+
+![控制台 · 逐颗独立控制（点击预览灯珠弹出 HSV 色盘 + 亮度条）](docs/screenshots/09-console-perled.png)
+
+![控制台 · 悬浮窗与设备（温度控制 / 温控灯效）](docs/screenshots/10-console-thermal.png)
 
 ## 仓库文件
 
